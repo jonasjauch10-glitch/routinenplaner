@@ -249,20 +249,95 @@ ${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
 </main>${navHtml()}`;
 }
 
+const APP_VERSION = '1.2.0';
+const SVG = (p, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const MI = {
+  design: SVG('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.3-1.7-.4-1.2.4-2.3 1.7-2.3H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15.5" cy="7.5" r="1"/>'),
+  soon: SVG('<rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M3 9.5h18M8 3v3M16 3v3M8 14h3"/>'),
+  push: SVG('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>'),
+  backup: SVG('<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>'),
+  help: SVG('<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>'),
+  about: SVG('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.1"/>'),
+  chev: SVG('<path d="M9 6l6 6-6 6"/>', 18),
+  back: SVG('<path d="M15 6l-6 6 6 6"/>', 20)
+};
+const MORE = [
+  ['design', 'Design', 'Farbschema & Dark Mode'],
+  ['soon', 'Demnächst zeigt', 'Vorschau-Inhalte anpassen'],
+  ['push', 'Erinnerungen', 'Benachrichtigungen & Test-Push'],
+  ['backup', 'Datensicherung', 'Backup speichern & laden'],
+  ['help', 'Hilfe & Wischgesten', 'Anleitung & Bedienungstipps'],
+  ['about', 'Über die App', `Version ${APP_VERSION} & Updates`]
+];
+const choice = (on, act, v, title, sub) => `<button class="choice ${on ? 'on' : ''}" data-a="${act}" data-v="${v}"><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="tick">${on ? I.check(18, 3) : ''}</span></button>`;
+const helpRow = (ic, a, b) => `<div class="hrow"><span class="hic">${ic}</span><span><b>${a}</b><small>${b}</small></span></div>`;
+
 function renderMore() {
-  app.innerHTML = `<header class="head"><div><div class="eyebrow">Einstellungen</div><h1>Mehr</h1></div></header>
-<main class="content" id="content" style="gap:8px">
-<div class="sec">Design</div>
-<div class="seg">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map((x) => `<button class="${st.theme === x[0] ? 'on' : ''}" data-a="setTheme" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
-<div class="sec">Demnächst zeigt</div>
-<div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))">${[['next', 'Nächste Termine'], ['important', 'Wichtige Termine']].map((x) => `<button class="${(st.soonMode || 'next') === x[0] ? 'on' : ''}" data-a="setSoon" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
-<div class="sec">Erinnerungen</div>
-${pushHtml()}
-<div class="sec">Datensicherung</div>
-<div class="btnrow"><button class="btn" data-a="exportData">Backup speichern</button><button class="btn" data-a="importData">Backup laden</button></div>
-<div class="hint">Alles wird dauerhaft nur auf diesem Handy gespeichert. Das Backup ist eine Datei, mit der du Routinen und Fortschritt nach einem Browser-Reset oder auf einem neuen Handy wiederherstellst.</div>
-<div class="hint">Tipp: Auf eine Aufgabe nach rechts wischen = erledigt, nach links = auf morgen verschieben.</div>
+  const sub = MORE.find((x) => x[0] === ui.sub);
+  if (!sub) {
+    app.innerHTML = `<header class="head"><div><div class="eyebrow">Einstellungen</div><h1>Mehr</h1></div></header>
+<main class="content" id="content">
+<section class="panel"><div class="ptitle">Einstellungen<small>Untermenüs für alle Bereiche</small></div>
+${MORE.map((x) => `<button class="mrow" data-a="openSub" data-v="${x[0]}"><span class="mic">${MI[x[0]]}</span><span class="mtx"><b>${x[1]}</b><small>${x[2]}</small></span><span class="mch">${MI.chev}</span></button>`).join('')}
+</section>
+<div class="hint center">Alles wird dauerhaft nur auf diesem Handy gespeichert.</div>
 </main>${navHtml()}`;
+    return;
+  }
+  let body = '';
+  if (ui.sub === 'design') {
+    body = `<section class="panel pad">${choice(st.theme === 'auto', 'setTheme', 'auto', 'Automatisch (System)', 'Folgt der Einstellung deines Handys')}${choice(st.theme === 'light', 'setTheme', 'light', 'Hell', '')}${choice(st.theme === 'dark', 'setTheme', 'dark', 'Dunkel', 'Anthrazit, augenschonend am Abend')}</section>`;
+  } else if (ui.sub === 'soon') {
+    const md = st.soonMode || 'next';
+    body = `<section class="panel pad">${choice(md === 'next', 'setSoonM', 'next', 'Nächste Termine', 'Routinen für morgen und übermorgen')}${choice(md === 'important', 'setSoonM', 'important', 'Wichtige Termine', 'Die nächsten 3 als wichtig markierten Routinen')}</section>
+<div class="hint">Gilt für die ausziehbare Leiste „Demnächst“ in der Heute-Ansicht. Eine Routine markierst du beim Anlegen oder Bearbeiten über den Schalter „Wichtig“.</div>`;
+  } else if (ui.sub === 'push') {
+    if (!pushSupported()) body = '<div class="hint">Dieser Browser kann keine Push-Erinnerungen. Nutze Chrome und installiere die App auf dem Startbildschirm.</div>';
+    else body = `<section class="panel pad">
+<label class="switchrow"><span>Erinnerungen sind ${st.push ? 'aktiv' : 'inaktiv'}<small>Für Routinen mit Glocke und Uhrzeit</small></span><input type="checkbox" data-f="pushMain" ${st.push ? 'checked' : ''}></label>
+<button class="btn" data-a="pushTest" ${st.push ? '' : 'disabled'}>Test-Benachrichtigung senden</button>
+</section>
+<div class="sec">Ton</div>
+<section class="panel pad">${choice(!st.pushSilent, 'setSilent', '0', 'Standard-Ton', 'Ton und Vibration wie bei deinem Handy eingestellt')}${choice(!!st.pushSilent, 'setSilent', '1', 'Lautlos', 'Benachrichtigung erscheint ohne Ton')}</section>
+<div class="hint">Bereits abgehakte oder ausgelassene Termine erinnern nicht. Öffne die App mindestens alle 2 Wochen einmal, damit die Termine aktuell bleiben.</div>`;
+  } else if (ui.sub === 'backup') {
+    body = `<section class="panel pad"><button class="btn primary" data-a="exportData">Backup speichern / exportieren</button><button class="btn" data-a="importData">Backup laden / importieren</button></section>
+<div class="hint">Alle Routinen, Häkchen und Einstellungen liegen dauerhaft im Speicher dieses Handys. Das Backup ist eine Datei, mit der du alles nach einem Browser-Reset oder auf einem neuen Handy wiederherstellst. Beim Laden wird der aktuelle Stand ersetzt.</div>`;
+  } else if (ui.sub === 'help') {
+    body = `<div class="sec">Wischgesten am Tag</div><section class="panel pad">
+${helpRow('👉', 'Nach rechts wischen', 'Aufgabe als erledigt abhaken, sie wandert nach unten')}
+${helpRow('👈', 'Nach links wischen', 'Aufgabe auf morgen verschieben')}</section>
+<div class="sec">Demnächst-Leiste</div><section class="panel pad">
+${helpRow('⬆', 'Nach oben ziehen oder antippen', 'Vorschau für die nächsten Tage ausklappen')}
+${helpRow('⬇', 'Nach unten schieben', 'Vorschau minimieren für mehr Platz')}
+${helpRow('⚙', 'Zahnrad', 'Zwischen nächsten und wichtigen Terminen wählen')}</section>
+<div class="sec">Routinen verwalten</div><section class="panel pad">
+${helpRow('👆', 'Name einer Aufgabe antippen', 'Zeigt Rhythmus, Erinnerung und den Button „Bearbeiten“')}
+${helpRow('📅', 'Tag in der Wochenleiste antippen', 'Zeigt direkt diesen Tag, Pfeile wechseln die Woche')}
+${helpRow('↩', '„Heute“ unten antippen', 'Springt von überall zurück zum heutigen Tag')}</section>
+<div class="sec">Ausnahmen</div><section class="panel pad">
+${helpRow('✕', 'Einzelnen Termin auslassen', 'Name antippen, dann „Diesen Termin auslassen“. Er fällt einmalig aus, die Serie bleibt.')}
+${helpRow('♻', 'Wiederherstellen', 'In „Routine bearbeiten“ unter „Ausgelassene Termine“')}</section>`;
+  } else if (ui.sub === 'about') {
+    const u = ui.upd || 'check';
+    const badge = u === 'new' ? '<span class="badge warn">Update verfügbar</span><button class="btn" data-a="reloadApp">Jetzt aktualisieren</button>'
+      : u === 'ok' ? `<span class="badge ok">${I.check(14, 3)} Auf dem neuesten Stand</span><small class="mut">Letzter Check: Heute, ${ui.updAt}</small>`
+      : u === 'off' ? '<span class="badge">Offline, kein Check möglich</span>' : '<span class="badge">Suche nach Updates …</span>';
+    body = `<section class="panel pad about"><img src="icons/icon-192.png" alt="" width="64" height="64"><b class="aname">RoutinenPlaner</b><small class="mut">Version v${APP_VERSION}</small>${badge}</section>
+<div class="sec">Datenschutz</div><section class="panel pad"><div class="hrow"><span class="hic">🔒</span><span><b>Lokal & Offline-First</b><small>Routinen und Fortschritt bleiben nur auf diesem Handy. Für Erinnerungen gehen nur Name und Uhrzeit der nächsten Termine an deinen eigenen Push-Dienst.</small></span></div></section>
+<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>Monatskalender mit KW-Spalte</li><li>Ausnahmen für Einzeltage, z. B. Training ausfallen lassen</li><li>Vorab-Erinnerungen, z. B. 30 Min. früher</li><li>Einklappbare Demnächst-Leiste</li><li>Neues Menü „Mehr“ mit Hilfe</li></ul></section>`;
+    if (!ui.upd) checkUpdate();
+  }
+  app.innerHTML = `<header class="head"><div><button class="backlink" data-a="backSub">${MI.back}Mehr</button><h1>${sub[1]}</h1></div></header>
+<main class="content" id="content">${body}</main>${navHtml()}`;
+}
+
+function checkUpdate() {
+  ui.upd = 'check';
+  fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.json()).then((j) => {
+    ui.upd = j.version === APP_VERSION ? 'ok' : 'new';
+    ui.updAt = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  }).catch(() => { ui.upd = 'off'; }).then(() => { if (ui.view === 'more' && ui.sub === 'about') render(true); });
 }
 
 const MONL = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -353,7 +428,7 @@ ${ui.err === 'wd' ? '<div class="err" style="margin-top:0">Bitte mindestens eine
 <div class="preview"><b>Nächste Termine: </b><span id="preview">${previewText(d)}</span></div></div>
 <div class="field">Teil-Schritte (optional)${subs}<button class="addsub" data-a="subadd">+ Teil-Schritt</button></div>
 <label class="switchrow"><span>Wichtig ${IMP}<small>Erscheint in „Demnächst“ im Modus „Wichtige Termine“</small></span><input type="checkbox" data-f="imp" ${d.imp ? 'checked' : ''}></label>
-<label class="switchrow"><span>Push-Erinnerung<small>${st.push ? 'Kommt zur Uhrzeit (nur mit Uhrzeit)' : 'Erst im Tab „Routinen“ einschalten'}</small></span><input type="checkbox" data-f="rem" ${d.rem ? 'checked' : ''}></label>
+<label class="switchrow"><span>Push-Erinnerung<small>${st.push ? 'Kommt zur Uhrzeit (nur mit Uhrzeit)' : 'Erst unter „Mehr → Erinnerungen“ einschalten'}</small></span><input type="checkbox" data-f="rem" ${d.rem ? 'checked' : ''}></label>
 ${d.rem && d.time ? `<div class="field">Vorab-Erinnerung<div class="chips">${[0, 10, 15, 30, 60].map((p) => `<button class="chip ${(d.pre || 0) === p ? 'on' : ''}" data-a="pre" data-v="${p}" aria-pressed="${(d.pre || 0) === p}">${p ? p + ' Min.' : 'Aus'}</button>`).join('')}</div>
 ${d.pre ? `<div class="onlyhint">Du bekommst „In ${d.pre} Min.: ${esc(d.name || 'Aufgabe')}“ und zur Uhrzeit „Jetzt: ${esc(d.name || 'Aufgabe')}“.</div>` : ''}</div>` : ''}
 ${offHtml(d)}
@@ -435,7 +510,12 @@ const actions = {
   setTheme: (el) => { st.theme = el.dataset.v; save(); },
   toggle: (el) => { const n = el.dataset.n ? +el.dataset.n : ui.sel; const r = findR(el.dataset.id); const t = taskOf(r, n); setDone(r, n, !t.isDone); return 'keep'; },
   goCal: () => { if (ui.view !== 'cal') setCal(ui.view === 'today' ? ui.sel : today); ui.view = 'cal'; },
-  goMore: () => { ui.view = 'more'; },
+  goMore: () => { ui.view = 'more'; ui.sub = null; },
+  openSub: (el) => { ui.sub = el.dataset.v; if (ui.sub === 'about') ui.upd = null; window.scrollTo(0, 0); },
+  backSub: () => { ui.sub = null; },
+  setSoonM: (el) => { st.soonMode = el.dataset.v; save(); },
+  setSilent: (el) => { st.pushSilent = el.dataset.v === '1'; save(); if (st.push) writePushConfig(); },
+  reloadApp: () => { location.reload(); return 'done'; },
   drawerToggle: () => { st.soonOpen = !st.soonOpen; save(); return 'keep'; },
   soonMode: () => {
     const cur = st.soonMode || 'next';
@@ -571,6 +651,7 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   const f = e.target.dataset && e.target.dataset.f;
+  if (f === 'pushMain') { if (e.target.checked) enablePush(); else disablePush(); return; }
   if (!f || !ui.draft) return;
   if (f === 'rem') { ui.draft.rem = e.target.checked; render(true); }
   if (f === 'time') render(true);
@@ -689,17 +770,17 @@ async function syncPush() {
 }
 async function writePushConfig() {
   const c = await caches.open('routinen-config');
-  await c.put('config', new Response(JSON.stringify({ url: st.pushUrl, id: st.pushId }), { headers: { 'Content-Type': 'application/json' } }));
+  await c.put('config', new Response(JSON.stringify({ url: st.pushUrl, id: st.pushId, silent: !!st.pushSilent }), { headers: { 'Content-Type': 'application/json' } }));
 }
 async function enablePush() {
   const el = document.getElementById('pushUrl');
   let url = (el ? el.value : st.pushUrl || PUSH_DEFAULT).trim().replace(/\/+$/, '');
   if (url && !/^https?:\/\//.test(url)) url = 'https://' + url;
-  if (!/^https:\/\/[^\s/]+\.[^\s/]+$/.test(url)) { toast('Bitte die Adresse deines Push-Dienstes eintragen'); return; }
+  if (!/^https:\/\/[^\s/]+\.[^\s/]+$/.test(url)) { toast('Bitte die Adresse deines Push-Dienstes eintragen'); render(true); return; }
   st.pushUrl = url; save();
   try {
     const perm = await Notification.requestPermission();
-    if (perm !== 'granted') { toast('Benachrichtigungen wurden nicht erlaubt'); return; }
+    if (perm !== 'granted') { toast('Benachrichtigungen wurden nicht erlaubt'); render(true); return; }
     const reg = await navigator.serviceWorker.ready;
     const { key } = await (await fetch(url + '/vapid')).json();
     let sub = await reg.pushManager.getSubscription();

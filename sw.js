@@ -1,5 +1,5 @@
-const CACHE = 'routinen-v9';
-const FILES = ['./', 'index.html', 'style.css?v=9', 'app.js?v=9', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/badge-96.png'];
+const CACHE = 'routinen-v10';
+const FILES = ['./', 'index.html', 'style.css?v=10', 'app.js?v=10', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -31,16 +31,17 @@ self.addEventListener('fetch', (e) => {
 // ---------- Push-Erinnerungen ----------
 self.addEventListener('push', (e) => {
   e.waitUntil((async () => {
-    let items = [];
+    let items = [], silent = false;
     try {
       const c = await caches.open('routinen-config');
       const cfg = await (await c.match('config')).json();
+      silent = !!cfg.silent;
       const res = await fetch(cfg.url + '/pending?id=' + encodeURIComponent(cfg.id));
       items = (await res.json()).items || [];
     } catch (err) { /* ohne Text */ }
     if (!items.length) items = [{ title: 'Routinen', body: 'Eine Routine ist fällig.' }];
     await Promise.all(items.map((x) => self.registration.showNotification(x.title, {
-      body: x.body, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: x.tag || undefined, data: { url: './' }
+      body: x.body, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', silent, tag: x.tag || undefined, data: { url: './' }
     })));
   })());
 });
