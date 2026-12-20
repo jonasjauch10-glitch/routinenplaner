@@ -1,0 +1,449 @@
+'use strict';
+/* Routinenplaner: alle Daten liegen nur im Speicher dieses Geräts (localStorage). */
+
+const KEY = 'routinenplaner.v1';
+const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const WDL = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const MON = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'];
+const DAY = 864e5;
+
+// ---------- Datum: ein Tag = ganze Zahl (Tage seit 1.1.1970), keine Zeitzonen-Fallen ----------
+const dn = (d) => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
+const todayN = () => dn(new Date());
+const dateOf = (n) => new Date(n * DAY);
+const wdOf = (n) => (((n + 3) % 7) + 7) % 7; // 0 = Montag
+const isoOf = (n) => dateOf(n).toISOString().slice(0, 10);
+const fromIso = (s) => {
+  const p = String(s).split('-').map(Number);
+  if (p.length < 3 || p.some(isNaN)) return null;
+  return Math.floor(Date.UTC(p[0], p[1] - 1, p[2]) / DAY);
+};
+const dayNum = (n) => dateOf(n).getUTCDate();
+const monName = (n) => MON[dateOf(n).getUTCMonth()];
+const fmtShort = (n) => WD[wdOf(n)] + ' ' + dayNum(n) + '.' + (dateOf(n).getUTCMonth() + 1) + '.';
+const kw = (n) => {
+  const t = dateOf(n);
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / DAY + 1) / 7);
+};
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const days7 = (...ix) => WD.map((_, i) => ix.includes(i));
+
+// ---------- Startdaten ----------
+function seed() {
+  const S0 = fromIso('2026-12-21');
+  const base = () => ({ start: S0, n: 1, rem: true, paused: false, skips: {}, extra: {}, anchors: [], subs: [] });
+  return {
+    v: 1, theme: 'auto', done: {},
+    routines: [
+      Object.assign(base(), { id: 'hair', name: 'Haare waschen', time: '07:30', rep: 'week', wd: days7(0, 2, 5),
+        subs: [{ id: 's1', label: 'Shampoo', only: days7(), hl: false }, { id: 's2', label: 'Spülung', only: days7(), hl: false }, { id: 's3', label: 'Haarmaske', only: days7(5), hl: true }] }),
+      Object.assign(base(), { id: 'wash', name: 'Wäsche', time: '11:00', rep: 'week', wd: days7(6), rem: false }),
+      Object.assign(base(), { id: 'trash', name: 'Müll rausbringen', time: '19:00', rep: 'week', wd: days7(3) }),
+      Object.assign(base(), { id: 'gel', name: 'Gesichtsgel', time: '21:30', rep: 'days', n: 2, wd: days7() })
+    ]
+  };
+}
+
+let st;
+try { st = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { st = seed(); }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+save();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// Ansicht (wird nicht gespeichert)
+let today = todayN();
+const ui = { view: 'today', sel: today, ws: today - wdOf(today), open: {}, draft: null, back: 'today', confirmDel: false, err: '' };
+
+// ---------- Regeln ----------
+function occurs(r, n) {
+  if (r.paused) return false;
+  if (r.skips && r.skips[n]) return false;
+  if (r.extra && r.extra[n]) return true;
+  if (n < r.start) return false;
+  const N = Math.max(1, r.n | 0);
+  switch (r.rep) {
+    case 'once': return n === r.start;
+    case 'daily': return true;
+    case 'days': {
+      const a = Math.max(r.start, ...(r.anchors || []).filter((x) => x <= n));
+      return (n - a) % N === 0;
+    }
+    case 'weeks': {
+      const b = r.start - wdOf(r.start);
+      if (Math.floor((n - b) / 7) % N !== 0) return false;
+      return !!r.wd[wdOf(n)];
+    }
+    default: return !!r.wd[wdOf(n)];
+  }
+}
+function ruleText(r) {
+  const d = WD.filter((_, i) => r.wd[i]).join(', ') || 'kein Tag';
+  switch (r.rep) {
+    case 'once': return 'Einmalig am ' + fmtShort(r.start);
+    case 'daily': return 'Täglich';
+    case 'days': return r.n == 1 ? 'Täglich' : 'Alle ' + r.n + ' Tage';
+    case 'weeks': return (r.n == 1 ? 'Jede Woche: ' : 'Alle ' + r.n + ' Wochen: ') + d;
+    default: return d;
+  }
+}
+const subsFor = (r, n) => r.subs.filter((s) => s.label && (!s.only.some(Boolean) || s.only[wdOf(n)]));
+const doneOf = (n) => st.done[n] || (st.done[n] = {});
+function taskOf(r, n) {
+  const subs = subsFor(r, n);
+  const D = st.done[n] || {};
+  const isDone = subs.length ? subs.every((s) => D[r.id + ':' + s.id]) : !!D[r.id];
+  return { r, subs, isDone, hasMask: subs.some((s) => s.hl) };
+}
+const tasksFor = (n) => st.routines.filter((r) => occurs(r, n)).map((r) => taskOf(r, n)).sort((a, b) => (a.r.time || '99').localeCompare(b.r.time || '99'));
+const period = (t) => { const h = parseInt(t, 10); return isNaN(h) ? 'Jederzeit' : h < 12 ? 'Morgens' : h < 18 ? 'Tagsüber' : 'Abends'; };
+const findR = (id) => st.routines.find((r) => r.id === id);
+
+function setDone(r, n, val) {
+  const D = doneOf(n);
+  const subs = subsFor(r, n);
+  if (subs.length) subs.forEach((s) => { D[r.id + ':' + s.id] = val; }); else D[r.id] = val;
+  save();
+}
+
+// ---------- Icons ----------
+const I = {
+  check: (s, w) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  bell: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>`,
+  star: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 7.6H22l-6.2 4.6 2.4 7.6L12 17.2l-6.2 4.6 2.4-7.6L2 9.6h7.6z"/></svg>`,
+  left: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  right: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`,
+  x: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  moon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
+  sun: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  plus: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  today: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>',
+  list: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>',
+  trash: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'
+};
+
+// ---------- Design (hell/dunkel) ----------
+const mq = window.matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => st.theme === 'dark' || (st.theme === 'auto' && mq.matches);
+function applyTheme() {
+  document.documentElement.dataset.theme = isDark() ? 'dark' : 'light';
+  document.querySelectorAll('meta[name=theme-color]').forEach((m) => { m.content = isDark() ? '#141618' : '#F5F5F2'; m.removeAttribute('media'); });
+}
+mq.addEventListener && mq.addEventListener('change', () => { applyTheme(); });
+
+// ---------- Ansichten ----------
+const app = document.getElementById('app');
+
+function navHtml() {
+  return `<nav class="nav">
+<button class="navbtn ${ui.view === 'today' ? 'on' : ''}" data-a="goToday">${I.today}Heute</button>
+<button class="fab" data-a="add" aria-label="Neue Aufgabe">${I.plus}</button>
+<button class="navbtn ${ui.view === 'list' ? 'on' : ''}" data-a="goList">${I.list}Routinen</button>
+</nav>`;
+}
+
+function cardHtml(t, n) {
+  const r = t.r;
+  const key = n + '-' + r.id;
+  const subs = t.subs.map((s) => {
+    const d = !!(st.done[n] || {})[r.id + ':' + s.id];
+    return `<button class="sub ${d ? 'done' : ''} ${s.hl ? 'hl' : ''}" data-a="sub" data-id="${r.id}" data-sub="${s.id}" aria-pressed="${d}"><span class="box">${d ? I.check(11, 4) : ''}</span>${esc(s.label)}${s.hl && !d ? I.star(13) : ''}</button>`;
+  }).join('');
+  const detail = ui.open[key] ? `<div class="detail"><span class="rule">${esc(ruleText(r))}${r.time ? ' · ' + esc(r.time) : ''}</span>
+<button class="bell ${r.rem ? 'on' : ''}" data-a="rem" data-id="${r.id}" aria-label="Erinnerung ${r.rem ? 'ausschalten' : 'einschalten'}">${I.bell(18)}</button>
+<button class="link" data-a="edit" data-id="${r.id}">Bearbeiten</button></div>` : '';
+  return `<div class="swipe"><div class="swipe-bg"><span class="l">Erledigt</span><span class="r">Morgen</span></div>
+<div class="card" data-swipe="${r.id}">
+<div class="row"><button class="circle" data-a="toggle" data-id="${r.id}" aria-label="${esc(r.name)} abhaken"><span></span></button>
+<button class="title" data-a="expand" data-id="${r.id}" aria-expanded="${!!ui.open[key]}"><span class="nm">${esc(r.name)}</span><span class="tm">${esc(r.time || '')}</span></button></div>
+${subs ? `<div class="subs">${subs}</div>` : ''}${detail}</div></div>`;
+}
+
+function renderToday() {
+  const n = ui.sel;
+  const all = tasksFor(n);
+  const open = all.filter((t) => !t.isDone), done = all.filter((t) => t.isDone);
+  const rel = n - today;
+  const eyebrow = rel === 0 ? 'Heute' : rel === 1 ? 'Morgen' : rel === -1 ? 'Gestern' : WDL[wdOf(n)];
+  const title = (Math.abs(rel) <= 1 ? WDL[wdOf(n)] + ', ' : '') + dayNum(n) + '. ' + monName(n);
+  const a = ui.ws, b = ui.ws + 6;
+  const wl = 'KW ' + kw(a) + ' · ' + (monName(a) === monName(b) ? dayNum(a) + '.–' + dayNum(b) + '. ' + monName(b) : dayNum(a) + '. ' + monName(a) + ' – ' + dayNum(b) + '. ' + monName(b));
+  const strip = WD.map((w, j) => {
+    const d = a + j;
+    const ts = tasksFor(d);
+    const allDone = ts.length && ts.every((t) => t.isDone);
+    const dots = ts.slice(0, 4).map((t) => `<span class="dot ${allDone || t.hasMask ? 'acc' : ''}"></span>`).join('');
+    return `<button class="day ${d === n ? 'active' : ''} ${d === today ? 'istoday' : ''}" data-a="pick" data-n="${d}" aria-label="${WDL[j]} ${dayNum(d)}. ${monName(d)}"><span class="wd">${w}</span><span class="dt">${dayNum(d)}</span><span class="dots">${dots}</span></button>`;
+  }).join('');
+  const sections = ['Morgens', 'Tagsüber', 'Abends', 'Jederzeit'].map((p) => {
+    const ts = open.filter((t) => period(t.r.time) === p);
+    return ts.length ? `<div class="sec">${p}</div>` + ts.map((t) => cardHtml(t, n)).join('') : '';
+  }).join('');
+  const doneHtml = done.length ? '<div class="sec">Erledigt</div>' + done.map((t) => `<button class="doneRow" data-a="toggle" data-id="${t.r.id}" aria-label="${esc(t.r.name)} wieder öffnen"><span class="ck">${I.check(12, 3.5)}</span><span class="nm">${esc(t.r.name)}</span><span class="tm">${esc(t.r.time || '')}</span></button>`).join('') : '';
+  const soon = [1, 2].map((o) => {
+    const d = n + o;
+    const ts = tasksFor(d);
+    const lb = rel === 0 ? (o === 1 ? 'Morgen' : 'Übermorgen') : fmtShort(d);
+    return `<button class="soonRow" data-a="pick" data-n="${d}"><span class="lb">${lb}</span><span class="tx">${ts.length ? ts.map((t) => esc(t.r.name)).join(' · ') : 'Frei'}${ts.some((t) => t.hasMask) ? '<span class="mask"> + Haarmaske</span>' : ''}</span>${I.right(16)}</button>`;
+  }).join('');
+  const pct = all.length ? Math.round(done.length / all.length * 100) : 0;
+  app.innerHTML = `<header class="head"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1></div>
+<button class="iconbtn round" data-a="theme" aria-label="${isDark() ? 'Helles Design' : 'Dunkles Design'}">${isDark() ? I.sun : I.moon}</button></header>
+<div class="weekrow"><button class="arrow" data-a="prevWeek" aria-label="Vorherige Woche">${I.left}</button>
+<span class="weeklabel">${wl}${n !== today ? '<button class="chip-today" data-a="goToday">Heute</button>' : ''}</span>
+<button class="arrow" data-a="nextWeek" aria-label="Nächste Woche">${I.right(18)}</button></div>
+<div class="strip" id="strip">${strip}</div>
+<div class="progress"><div class="bar"><div style="width:${pct}%"></div></div><span>${all.length ? done.length + '/' + all.length : '–'}</span></div>
+<main class="content" id="content">${all.length ? '' : '<div class="empty">Nichts geplant. Freier Tag.</div>'}${sections}${doneHtml}<div class="soon"><div><div class="sec" style="padding:0 0 2px">Demnächst</div>${soon}</div></div></main>
+${navHtml()}`;
+}
+
+function renderList() {
+  const item = (r) => `<div class="rcard ${r.paused ? 'paused' : ''}"><button class="main" data-a="edit" data-id="${r.id}" aria-label="${esc(r.name)} bearbeiten"><span class="nm">${esc(r.name)}</span><span class="dt">${esc(ruleText(r))} · ${r.time ? esc(r.time) : 'jederzeit'}${r.subs.length ? ' · ' + r.subs.length + ' Teil-Schritte' : ''}</span></button>
+${r.paused ? '' : `<button class="bell ${r.rem ? 'on' : ''}" data-a="rem" data-id="${r.id}" style="margin-right:6px" aria-label="Erinnerung ${esc(r.name)} ${r.rem ? 'ausschalten' : 'einschalten'}">${I.bell(20)}</button>`}</div>`;
+  const act = st.routines.filter((r) => !r.paused), pau = st.routines.filter((r) => r.paused);
+  app.innerHTML = `<header class="head"><div><div class="eyebrow">${act.length} aktiv${pau.length ? ' · ' + pau.length + ' pausiert' : ''}</div><h1>Routinen</h1></div></header>
+<main class="content" id="content" style="gap:8px">${act.map(item).join('')}${act.length ? '' : '<div class="empty">Noch keine Routinen. Tippe auf +.</div>'}
+${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
+<div class="hint">Antippen zum Bearbeiten, Pausieren oder Löschen. Glocke = Erinnerung.</div>
+<div class="sec">Design</div>
+<div class="seg">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map((x) => `<button class="${st.theme === x[0] ? 'on' : ''}" data-a="setTheme" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
+<div class="hint">Tipp: Auf eine Aufgabe nach rechts wischen = erledigt, nach links = auf morgen verschieben.</div>
+</main>${navHtml()}`;
+}
+
+function previewText(d) {
+  const occ = [];
+  const r = Object.assign({}, d, { paused: false, skips: {}, extra: {} });
+  for (let i = d.start; i < d.start + 800 && occ.length < 4; i++) if (occurs(r, i)) occ.push(fmtShort(i));
+  return occ.length ? occ.join(', ') : 'keine';
+}
+
+function renderForm() {
+  const d = ui.draft;
+  const weekly = d.rep === 'week' || d.rep === 'weeks';
+  const reps = [['once', 'Einmalig'], ['daily', 'Täglich'], ['days', 'Alle X Tage'], ['week', 'Wochentage'], ['weeks', 'Alle X Wochen']]
+    .map((x) => `<button class="chip ${d.rep === x[0] ? 'on' : ''}" data-a="rep" data-v="${x[0]}" aria-pressed="${d.rep === x[0]}">${x[1]}</button>`).join('');
+  const wd = WD.map((w, i) => `<button class="wdc ${d.wd[i] ? 'on' : ''}" data-a="wd" data-i="${i}" aria-pressed="${!!d.wd[i]}">${w}</button>`).join('');
+  const subs = d.subs.map((s, j) => {
+    const qs = WD.map((_, q) => q).filter((q) => !weekly || d.wd[q]);
+    const any = qs.some((q) => s.only[q]);
+    const cols = Math.max(1, qs.length);
+    return `<div class="subcard"><div class="top"><input class="inp" data-f="sublabel" data-j="${j}" value="${esc(s.label)}" placeholder="z. B. Spülung" aria-label="Teil-Schritt">
+<button class="star ${s.hl ? 'on' : ''}" data-a="subhl" data-j="${j}" aria-label="Hervorheben" aria-pressed="${s.hl}">${I.star(18)}</button>
+<button class="x" data-a="subdel" data-j="${j}" aria-label="Teil-Schritt entfernen">${I.x}</button></div>
+<div class="only">Nur an<div class="g" style="grid-template-columns:repeat(${cols},minmax(0,1fr));${cols < 5 ? 'max-width:' + cols * 52 + 'px' : ''}">${qs.map((q) => `<button class="wdc ${s.only[q] ? 'on' : ''}" data-a="subonly" data-j="${j}" data-i="${q}" aria-pressed="${!!s.only[q]}">${WD[q]}</button>`).join('')}</div></div>
+<div class="onlyhint">${any ? 'Erscheint nur an diesen Tagen.' : 'Kein Tag gewählt: erscheint an jedem Termin.'}</div></div>`;
+  }).join('');
+  const edit = d.id ? `<label class="switchrow"><span>Routine pausieren<small>${d.paused ? 'Pausiert: erscheint nicht im Plan' : 'Aktiv: erscheint im Plan'}</small></span><input type="checkbox" role="switch" data-f="paused" ${d.paused ? 'checked' : ''}></label>
+<div class="sep"></div>
+${ui.confirmDel ? `<div class="confirm"><span>Routine wirklich löschen? Das lässt sich nicht rückgängig machen.</span><div class="btnrow"><button class="btn" data-a="noDel">Behalten</button><button class="btn danger" data-a="doDel">Löschen</button></div></div>`
+    : `<button class="delbtn" data-a="askDel">${I.trash}Routine löschen</button>`}` : '';
+  app.innerHTML = `<header class="fhead"><h1>${d.id ? 'Routine bearbeiten' : 'Neue Aufgabe'}</h1><button class="iconbtn" data-a="cancel" aria-label="Schließen">${I.x}</button></header>
+<main class="content form" id="content">
+<label class="field">Name<input class="inp" data-f="name" value="${esc(d.name)}" placeholder="z. B. Pflanzen gießen" autocomplete="off"></label>
+${ui.err === 'name' ? '<div class="err">Bitte gib einen Namen ein.</div>' : ''}
+<div class="grid2"><label class="field">Startdatum<input class="inp" type="date" data-f="start" value="${isoOf(d.start)}"></label>
+<label class="field">Uhrzeit (optional)<input class="inp" type="time" data-f="time" value="${esc(d.time)}"></label></div>
+<div class="field">Wiederholung<div class="chips">${reps}</div>
+${d.rep === 'days' || d.rep === 'weeks' ? `<label class="nrow">Alle <input class="inp" type="number" inputmode="numeric" min="1" data-f="n" value="${d.n}"> ${d.rep === 'weeks' ? 'Wochen' : 'Tage'}</label>` : ''}
+${weekly ? `<div class="wdgrid">${wd}</div>` : ''}
+${ui.err === 'wd' ? '<div class="err" style="margin-top:0">Bitte mindestens einen Tag wählen.</div>' : ''}
+<div class="preview"><b>Nächste Termine: </b><span id="preview">${previewText(d)}</span></div></div>
+<div class="field">Teil-Schritte (optional)${subs}<button class="addsub" data-a="subadd">+ Teil-Schritt</button></div>
+<label class="switchrow"><span>Push-Erinnerung<small>Kommt in Schritt 4 dazu</small></span><input type="checkbox" data-f="rem" ${d.rem ? 'checked' : ''}></label>
+${edit}
+</main>
+<footer class="ffoot"><button class="btn" data-a="cancel">Abbrechen</button><button class="btn primary" data-a="save">Speichern</button></footer>`;
+}
+
+function render(keepScroll) {
+  const c = document.getElementById('content');
+  const top = keepScroll && c ? c.scrollTop : 0;
+  applyTheme();
+  if (ui.view === 'form' && ui.draft) renderForm();
+  else if (ui.view === 'list') renderList();
+  else { ui.view = 'today'; renderToday(); }
+  const c2 = document.getElementById('content');
+  if (c2 && keepScroll) c2.scrollTop = top;
+}
+
+// ---------- Hinweise / Abfragen ----------
+let toastTimer = null, undoSnap = null;
+function toast(msg, undo) {
+  const el = document.getElementById('toast');
+  undoSnap = undo ? JSON.stringify(st) : null;
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-a="undo">Rückgängig</button>' : ''}`;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; undoSnap = null; }, 4500);
+}
+function sheet(html) {
+  const el = document.getElementById('sheet');
+  if (!html) { el.hidden = true; el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="sheet">${html}</div>`;
+  el.hidden = false;
+}
+
+function postpone(r, n, restart) {
+  const snapBefore = JSON.stringify(st);
+  r.skips = r.skips || {}; r.extra = r.extra || {};
+  r.skips[n] = true;
+  if (restart) { r.anchors = (r.anchors || []).filter((x) => x <= n).concat([n + 1]); delete r.skips[n + 1]; }
+  else r.extra[n + 1] = true;
+  save();
+  render(true);
+  toast(restart ? 'Verschoben, Rhythmus startet morgen neu' : 'Auf morgen verschoben', true);
+  undoSnap = snapBefore;
+}
+function askPostpone(r, n) {
+  if (r.rep === 'days' && r.n > 1) {
+    sheet(`<h2>${esc(r.name)} auf morgen verschieben</h2><p>Soll der ${r.n}-Tage-Rhythmus ab morgen neu starten?</p>
+<button class="btn primary" data-a="pp" data-id="${r.id}" data-n="${n}" data-v="1">Ja, Rhythmus ab morgen</button>
+<button class="btn" data-a="pp" data-id="${r.id}" data-n="${n}" data-v="0">Nein, nur diesmal verschieben</button>
+<button class="btn" data-a="closeSheet" style="border:0">Abbrechen</button>`);
+  } else postpone(r, n, false);
+}
+
+// ---------- Aktionen ----------
+function newDraft() {
+  return { id: null, name: '', time: '', start: Math.max(ui.sel, today), rep: 'days', n: 2, wd: days7(), rem: true, paused: false, skips: {}, extra: {}, anchors: [], subs: [] };
+}
+const goTo = (n) => { ui.sel = n; ui.ws = n - wdOf(n); ui.view = 'today'; };
+
+const actions = {
+  goToday: () => { goTo(today); },
+  goList: () => { ui.view = 'list'; },
+  add: () => { ui.back = ui.view === 'form' ? 'today' : ui.view; ui.draft = newDraft(); ui.err = ''; ui.confirmDel = false; ui.view = 'form'; },
+  pick: (el) => { goTo(+el.dataset.n); },
+  prevWeek: () => { ui.ws -= 7; ui.sel = ui.ws <= today && today < ui.ws + 7 ? today : ui.ws; },
+  nextWeek: () => { ui.ws += 7; ui.sel = ui.ws <= today && today < ui.ws + 7 ? today : ui.ws; },
+  theme: () => { st.theme = isDark() ? 'light' : 'dark'; save(); },
+  setTheme: (el) => { st.theme = el.dataset.v; save(); },
+  toggle: (el) => { const r = findR(el.dataset.id); const t = taskOf(r, ui.sel); setDone(r, ui.sel, !t.isDone); return 'keep'; },
+  sub: (el) => { const D = doneOf(ui.sel); const k = el.dataset.id + ':' + el.dataset.sub; D[k] = !D[k]; save(); return 'keep'; },
+  expand: (el) => { const k = ui.sel + '-' + el.dataset.id; ui.open[k] = !ui.open[k]; return 'keep'; },
+  rem: (el) => { const r = findR(el.dataset.id); r.rem = !r.rem; save(); return 'keep'; },
+  edit: (el) => { ui.back = ui.view; ui.draft = JSON.parse(JSON.stringify(findR(el.dataset.id))); ui.err = ''; ui.confirmDel = false; ui.view = 'form'; },
+  cancel: () => { ui.view = ui.back; ui.draft = null; },
+  rep: (el) => { ui.draft.rep = el.dataset.v; if (el.dataset.v === 'week' || el.dataset.v === 'weeks') { if (!ui.draft.wd.some(Boolean)) ui.draft.wd[wdOf(ui.draft.start)] = true; } return 'keep'; },
+  wd: (el) => { const i = +el.dataset.i; ui.draft.wd[i] = !ui.draft.wd[i]; ui.err = ''; return 'keep'; },
+  subadd: () => { ui.draft.subs.push({ id: uid(), label: '', only: days7(), hl: false }); setTimeout(() => { const ins = document.querySelectorAll('[data-f=sublabel]'); if (ins.length) ins[ins.length - 1].focus(); }, 0); return 'keep'; },
+  subdel: (el) => { ui.draft.subs.splice(+el.dataset.j, 1); return 'keep'; },
+  subhl: (el) => { const s = ui.draft.subs[+el.dataset.j]; s.hl = !s.hl; return 'keep'; },
+  subonly: (el) => { const s = ui.draft.subs[+el.dataset.j]; const i = +el.dataset.i; s.only[i] = !s.only[i]; return 'keep'; },
+  askDel: () => { ui.confirmDel = true; return 'keep'; },
+  noDel: () => { ui.confirmDel = false; return 'keep'; },
+  doDel: () => { st.routines = st.routines.filter((r) => r.id !== ui.draft.id); save(); ui.view = ui.back === 'form' ? 'list' : ui.back; ui.draft = null; toast('Routine gelöscht'); },
+  save: () => {
+    const d = ui.draft;
+    d.name = d.name.trim();
+    if (!d.name) { ui.err = 'name'; return 'keep'; }
+    if ((d.rep === 'week' || d.rep === 'weeks') && !d.wd.some(Boolean)) { ui.err = 'wd'; return 'keep'; }
+    d.subs = d.subs.filter((s) => s.label.trim()).map((s) => Object.assign(s, { label: s.label.trim() }));
+    d.n = Math.max(1, d.n | 0);
+    if (d.id) {
+      st.routines = st.routines.map((r) => r.id === d.id ? d : r);
+      save(); ui.view = ui.back; ui.draft = null; toast('Gespeichert');
+    } else {
+      d.id = uid();
+      st.routines.push(d);
+      save(); ui.draft = null;
+      let first = d.start; const probe = Object.assign({}, d);
+      for (let i = Math.max(d.start, today); i < Math.max(d.start, today) + 800; i++) if (occurs(probe, i)) { first = i; break; }
+      goTo(first); toast('Angelegt');
+    }
+  },
+  undo: () => { if (undoSnap) { st = JSON.parse(undoSnap); save(); undoSnap = null; } document.getElementById('toast').hidden = true; return 'keep'; },
+  pp: (el) => { sheet(null); postpone(findR(el.dataset.id), +el.dataset.n, el.dataset.v === '1'); return 'done'; },
+  closeSheet: () => { sheet(null); return 'done'; }
+};
+
+let suppressClick = false;
+document.addEventListener('click', (e) => {
+  if (suppressClick) { suppressClick = false; e.preventDefault(); e.stopPropagation(); return; }
+  const el = e.target.closest('[data-a]');
+  if (!el) { if (e.target.id === 'sheet') sheet(null); return; }
+  const fn = actions[el.dataset.a];
+  if (!fn) return;
+  const res = fn(el);
+  if (res === 'done') return;
+  render(res === 'keep');
+}, true);
+
+// Formular-Eingaben ohne Neuzeichnen (Fokus bleibt erhalten)
+document.addEventListener('input', (e) => {
+  const f = e.target.dataset && e.target.dataset.f;
+  if (!f || !ui.draft) return;
+  const d = ui.draft, v = e.target.value;
+  if (f === 'name') { d.name = v; if (ui.err === 'name' && v.trim()) { ui.err = ''; } }
+  else if (f === 'time') d.time = v;
+  else if (f === 'start') { const n = fromIso(v); if (n != null) d.start = n; }
+  else if (f === 'n') { const n = parseInt(v, 10); if (n > 0) d.n = n; }
+  else if (f === 'sublabel') d.subs[+e.target.dataset.j].label = v;
+  const p = document.getElementById('preview');
+  if (p) p.textContent = previewText(d);
+});
+document.addEventListener('change', (e) => {
+  const f = e.target.dataset && e.target.dataset.f;
+  if (!f || !ui.draft) return;
+  if (f === 'rem') ui.draft.rem = e.target.checked;
+  if (f === 'paused') { ui.draft.paused = e.target.checked; render(true); }
+});
+
+// ---------- Wischen: Aufgabe rechts = erledigt, links = morgen; Tagesleiste = Woche wechseln ----------
+let sw = null;
+document.addEventListener('pointerdown', (e) => {
+  const card = e.target.closest('.card[data-swipe]');
+  const strip = e.target.closest('#strip');
+  if (!card && !strip) return;
+  sw = { card, strip, x: e.clientX, y: e.clientY, dx: 0, on: false, id: e.pointerId };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!sw || e.pointerId !== sw.id) return;
+  const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+  if (!sw.on) {
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) sw.on = true;
+    else if (Math.abs(dy) > 12) { sw = null; return; }
+    else return;
+  }
+  sw.dx = dx;
+  if (sw.card) {
+    sw.card.classList.remove('anim');
+    sw.card.style.transform = `translateX(${dx}px)`;
+    const bg = sw.card.previousElementSibling;
+    bg.className = 'swipe-bg ' + (dx > 0 ? 'right' : 'left');
+  }
+});
+function endSwipe() {
+  if (!sw) return;
+  const s = sw; sw = null;
+  if (!s.on) return;
+  suppressClick = true;
+  setTimeout(() => { suppressClick = false; }, 350);
+  if (s.strip) { actions[s.dx < 0 ? 'nextWeek' : 'prevWeek'](); render(); return; }
+  const r = findR(s.card.dataset.swipe);
+  const W = s.card.offsetWidth;
+  s.card.classList.add('anim');
+  if (s.dx > 90) {
+    s.card.style.transform = `translateX(${W}px)`;
+    setTimeout(() => { setDone(r, ui.sel, true); render(true); toast(r.name + ' erledigt', false); }, 180);
+  } else if (s.dx < -90) {
+    s.card.style.transform = `translateX(${-W}px)`;
+    setTimeout(() => { render(true); askPostpone(r, ui.sel); }, 180);
+  } else s.card.style.transform = '';
+}
+document.addEventListener('pointerup', endSwipe);
+document.addEventListener('pointercancel', () => { if (sw && sw.card) { sw.card.classList.add('anim'); sw.card.style.transform = ''; } sw = null; });
+
+// ---------- Tageswechsel, während die App offen ist ----------
+function checkDay() {
+  const t = todayN();
+  if (t !== today) { const wasToday = ui.sel === today; today = t; if (wasToday && ui.view === 'today') goTo(t); render(true); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
+setInterval(checkDay, 60000);
+
+render();
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
