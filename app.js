@@ -6,6 +6,7 @@ const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const WDL = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const MON = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'];
 const DAY = 864e5;
+const PUSH_DEFAULT = 'https://routinen-push.jonasjauch10.workers.dev';
 
 // ---------- Datum: ein Tag = ganze Zahl (Tage seit 1.1.1970), keine Zeitzonen-Fallen ----------
 const dn = (d) => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
@@ -228,7 +229,7 @@ function pushHtml() {
   if (!pushSupported()) return '<div class="hint">Dieser Browser kann keine Push-Erinnerungen. Nutze Chrome und installiere die App auf dem Startbildschirm.</div>';
   if (st.push) return `<div class="switchrow"><span>Erinnerungen sind aktiv<small>Für Routinen mit Glocke und Uhrzeit</small></span><span style="color:var(--accent)">${I.check(22, 3)}</span></div>
 <div class="btnrow"><button class="btn" data-a="pushTest">Test senden</button><button class="btn" data-a="pushOff">Ausschalten</button></div>`;
-  return `<label class="field">Adresse deines Push-Dienstes<input class="inp" id="pushUrl" type="url" inputmode="url" placeholder="https://routinen-push.….workers.dev" value="${esc(st.pushUrl || '')}" autocomplete="off"></label>
+  return `<div class="hint" style="padding-top:0">Benachrichtigung zur Uhrzeit für alle Routinen mit Glocke. Bereits abgehakte Aufgaben erinnern nicht.</div>
 <button class="btn primary" data-a="pushOn">Erinnerungen aktivieren</button>`;
 }
 
@@ -542,7 +543,7 @@ async function writePushConfig() {
 }
 async function enablePush() {
   const el = document.getElementById('pushUrl');
-  let url = (el ? el.value : st.pushUrl || '').trim().replace(/\/+$/, '');
+  let url = (el ? el.value : st.pushUrl || PUSH_DEFAULT).trim().replace(/\/+$/, '');
   if (url && !/^https?:\/\//.test(url)) url = 'https://' + url;
   if (!/^https:\/\/[^\s/]+\.[^\s/]+$/.test(url)) { toast('Bitte die Adresse deines Push-Dienstes eintragen'); return; }
   st.pushUrl = url; save();
