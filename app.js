@@ -67,6 +67,7 @@ const ui = { view: 'today', sel: today, ws: today - wdOf(today), open: {}, draft
 // ---------- Regeln ----------
 function occurs(r, n) {
   if (r.paused) return false;
+  if (r.off && r.off[n]) return false;
   if (r.skips && r.skips[n]) return false;
   if (r.extra && r.extra[n]) return true;
   if (n < r.start) return false;
@@ -158,9 +159,10 @@ function cardHtml(t, n) {
     const d = !!(st.done[n] || {})[r.id + ':' + s.id];
     return `<button class="sub ${d ? 'done' : ''} ${s.hl ? 'hl' : ''}" data-a="sub" data-id="${r.id}" data-sub="${s.id}" aria-pressed="${d}"><span class="box">${d ? I.check(11, 4) : ''}</span>${esc(s.label)}${s.hl && !d ? I.star(13) : ''}</button>`;
   }).join('');
-  const detail = ui.open[key] ? `<div class="detail"><span class="rule">${esc(ruleText(r))}${r.time ? ' · ' + esc(r.time) : ''}</span>
-<button class="bell ${r.rem ? 'on' : ''}" data-a="rem" data-id="${r.id}" aria-label="Erinnerung ${r.rem ? 'ausschalten' : 'einschalten'}">${I.bell(18)}</button>
-<button class="link" data-a="edit" data-id="${r.id}">Bearbeiten</button></div>` : '';
+  const detail = ui.open[key] ? `<div class="detail"><span class="rule">${esc(ruleText(r))}${r.time ? ' · ' + esc(r.time) : ''}${r.rem && r.pre ? ' · Vorab ' + r.pre + ' Min.' : ''}</span>
+<div class="dbtns"><button class="bell ${r.rem ? 'on' : ''}" data-a="rem" data-id="${r.id}" aria-label="Erinnerung ${r.rem ? 'ausschalten' : 'einschalten'}">${I.bell(18)}</button>
+<button class="link muted" data-a="skipOne" data-id="${r.id}">Diesen Termin auslassen</button>
+<button class="link" data-a="edit" data-id="${r.id}">Bearbeiten</button></div></div>` : '';
   return `<div class="swipe"><div class="swipe-bg"><span class="l">Erledigt</span><span class="r">Morgen</span></div>
 <div class="card" data-swipe="${r.id}">
 <div class="row"><button class="circle" data-a="toggle" data-id="${r.id}" aria-label="${esc(r.name)} abhaken"><span></span></button>
@@ -274,9 +276,18 @@ ${ui.err === 'wd' ? '<div class="err" style="margin-top:0">Bitte mindestens eine
 <div class="preview"><b>Nächste Termine: </b><span id="preview">${previewText(d)}</span></div></div>
 <div class="field">Teil-Schritte (optional)${subs}<button class="addsub" data-a="subadd">+ Teil-Schritt</button></div>
 <label class="switchrow"><span>Push-Erinnerung<small>${st.push ? 'Kommt zur Uhrzeit (nur mit Uhrzeit)' : 'Erst im Tab „Routinen“ einschalten'}</small></span><input type="checkbox" data-f="rem" ${d.rem ? 'checked' : ''}></label>
+${d.rem && d.time ? `<div class="field">Vorab-Erinnerung<div class="chips">${[0, 10, 15, 30, 60].map((p) => `<button class="chip ${(d.pre || 0) === p ? 'on' : ''}" data-a="pre" data-v="${p}" aria-pressed="${(d.pre || 0) === p}">${p ? p + ' Min.' : 'Aus'}</button>`).join('')}</div>
+${d.pre ? `<div class="onlyhint">Du bekommst „In ${d.pre} Min.: ${esc(d.name || 'Aufgabe')}“ und zur Uhrzeit „Jetzt: ${esc(d.name || 'Aufgabe')}“.</div>` : ''}</div>` : ''}
+${offHtml(d)}
 ${edit}
 </main>
 <footer class="ffoot"><button class="btn" data-a="cancel">Abbrechen</button><button class="btn primary" data-a="save">Speichern</button></footer>`;
+}
+
+function offHtml(d) {
+  const ns = Object.keys(d.off || {}).filter((k) => d.off[k]).map(Number).sort((a, b) => a - b);
+  if (!d.id || !ns.length) return '';
+  return `<div class="field">Ausgelassene Termine${ns.map((n) => `<div class="offrow"><span>${WDL[wdOf(n)]}, ${dayNum(n)}. ${monName(n)} ${dateOf(n).getUTCFullYear()}</span><button class="link" data-a="unoff" data-n="${n}">Wiederherstellen</button></div>`).join('')}</div>`;
 }
 
 function render(keepScroll) {
@@ -329,7 +340,7 @@ function askPostpone(r, n) {
 
 // ---------- Aktionen ----------
 function newDraft() {
-  return { id: null, name: '', time: '', start: Math.max(ui.sel, today), rep: 'days', n: 2, wd: days7(), rem: true, paused: false, skips: {}, extra: {}, anchors: [], subs: [] };
+  return { id: null, name: '', time: '', start: Math.max(ui.sel, today), rep: 'days', n: 2, wd: days7(), rem: true, pre: 0, paused: false, off: {}, skips: {}, extra: {}, anchors: [], subs: [] };
 }
 const goTo = (n) => { ui.sel = n; ui.ws = n - wdOf(n); ui.view = 'today'; };
 
@@ -413,6 +424,18 @@ const actions = {
     return 'done';
   },
   doImport: () => { if (pendingImport) { st = pendingImport; st.theme = st.theme || 'auto'; pendingImport = null; save(); } sheet(null); toast('Backup geladen'); },
+  skipOne: (el) => {
+    const r = findR(el.dataset.id), n = ui.sel;
+    const snap = JSON.stringify(st);
+    r.off = r.off || {}; r.off[n] = true;
+    delete ui.open[n + '-' + r.id];
+    save(); render(true);
+    toast(r.name + ' am ' + fmtShort(n) + ' ausgelassen', true);
+    undoSnap = snap;
+    return 'done';
+  },
+  unoff: (el) => { delete ui.draft.off[el.dataset.n]; return 'keep'; },
+  pre: (el) => { ui.draft.pre = +el.dataset.v; return 'keep'; },
   pushOn: () => { enablePush(); return 'done'; },
   pushOff: () => { disablePush(); return 'done'; },
   pushTest: () => {
@@ -453,7 +476,8 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const f = e.target.dataset && e.target.dataset.f;
   if (!f || !ui.draft) return;
-  if (f === 'rem') ui.draft.rem = e.target.checked;
+  if (f === 'rem') { ui.draft.rem = e.target.checked; render(true); }
+  if (f === 'time') render(true);
   if (f === 'paused') { ui.draft.paused = e.target.checked; render(true); }
 });
 
@@ -521,8 +545,9 @@ function pushItems() {
       const at = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, mi).getTime();
       if (at <= now) return;
       const hl = t.subs.filter((s) => s.hl).map((s) => s.label);
-      const body = t.subs.length ? (hl.length ? 'Heute mit ' + hl.join(', ') + ' · ' : '') + t.subs.map((s) => s.label).join(' · ') : 'Jetzt fällig';
-      items.push({ t: at, title: r.name, body, tag: r.id + '-' + n });
+      const body = t.subs.length ? (hl.length ? 'Heute mit ' + hl.join(', ') + ' · ' : '') + t.subs.map((s) => s.label).join(' · ') : (r.pre ? 'Um ' + r.time + ' Uhr' : 'Jetzt fällig');
+      items.push({ t: at, title: (r.pre ? 'Jetzt: ' : '') + r.name, body, tag: r.id + '-' + n });
+      if (r.pre > 0 && at - r.pre * 60000 > now) items.push({ t: at - r.pre * 60000, title: 'In ' + r.pre + ' Min.: ' + r.name, body: 'Um ' + r.time + ' Uhr' + (t.subs.length ? ' · ' + t.subs.map((s) => s.label).join(' · ') : ''), tag: r.id + '-' + n + '-pre' });
     });
   }
   return items;

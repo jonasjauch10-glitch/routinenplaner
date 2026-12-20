@@ -68,8 +68,11 @@ h1 { margin: 2px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em;
 .sub.hl { background: var(--accent); border-color: var(--accent); color: var(--onAccent); font-weight: 700; }
 .sub.done { background: var(--accentSoft); border-color: var(--accent); color: var(--ink); font-weight: 400; }
 .sub.done .box { background: var(--accent); border-color: var(--accent); color: var(--onAccent); }
-.detail { border-top: 1px solid var(--line); margin: 0 12px; padding: 2px 0 4px 44px; display: flex; align-items: center; gap: 4px; }
-.detail .rule { flex: 1; font-size: 13px; color: var(--muted); }
+.detail { border-top: 1px solid var(--line); margin: 0 12px; padding: 8px 0 2px 44px; display: flex; flex-direction: column; gap: 0; }
+.detail .rule { font-size: 13px; color: var(--muted); }
+.dbtns { display: flex; align-items: center; justify-content: space-between; margin-left: -12px; }
+.link.muted { color: var(--muted); }
+.offrow { display: flex; align-items: center; justify-content: space-between; background: var(--card); border-radius: 12px; padding: 0 8px 0 14px; min-height: 48px; font-size: 15px; font-weight: 400; color: var(--ink); }
 .bell { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: var(--ring); }
 .bell.on { color: var(--accent); }
 .link { min-height: 44px; padding: 0 4px; font-size: 13px; font-weight: 600; color: var(--accent); }
