@@ -6,6 +6,7 @@ const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const WDL = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const MON = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'];
 const DAY = 864e5;
+let pushTimer = null;
 const PUSH_DEFAULT = 'https://routinen-push.jonasjauch10.workers.dev';
 
 // ---------- Datum: ein Tag = ganze Zahl (Tage seit 1.1.1970), keine Zeitzonen-Fallen ----------
@@ -526,7 +527,6 @@ function pushItems() {
   }
   return items;
 }
-let pushTimer = null;
 function schedulePushSync() { if (!st || !st.push) return; clearTimeout(pushTimer); pushTimer = setTimeout(syncPush, 1500); }
 async function syncPush() {
   if (!st.push || !st.pushUrl || !pushSupported()) return;
