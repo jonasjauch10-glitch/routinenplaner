@@ -129,6 +129,8 @@ const I = {
   plus: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   today: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>',
   list: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>',
+  cal: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+  more: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
   trash: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'
 };
 
@@ -147,8 +149,10 @@ const app = document.getElementById('app');
 function navHtml() {
   return `<nav class="nav">
 <button class="navbtn ${ui.view === 'today' ? 'on' : ''}" data-a="goToday">${I.today}Heute</button>
+<button class="navbtn ${ui.view === 'cal' ? 'on' : ''}" data-a="goCal">${I.cal}Kalender</button>
 <button class="fab" data-a="add" aria-label="Neue Aufgabe">${I.plus}</button>
 <button class="navbtn ${ui.view === 'list' ? 'on' : ''}" data-a="goList">${I.list}Routinen</button>
+<button class="navbtn ${ui.view === 'more' ? 'on' : ''}" data-a="goMore">${I.more}Mehr</button>
 </nav>`;
 }
 
@@ -217,6 +221,12 @@ ${r.paused ? '' : `<button class="bell ${r.rem ? 'on' : ''}" data-a="rem" data-i
 <main class="content" id="content" style="gap:8px">${act.map(item).join('')}${act.length ? '' : '<div class="empty">Noch keine Routinen. Tippe auf +.</div>'}
 ${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
 <div class="hint">Antippen zum Bearbeiten, Pausieren oder Löschen. Glocke = Erinnerung.</div>
+</main>${navHtml()}`;
+}
+
+function renderMore() {
+  app.innerHTML = `<header class="head"><div><div class="eyebrow">Einstellungen</div><h1>Mehr</h1></div></header>
+<main class="content" id="content" style="gap:8px">
 <div class="sec">Design</div>
 <div class="seg">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map((x) => `<button class="${st.theme === x[0] ? 'on' : ''}" data-a="setTheme" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
 <div class="sec">Erinnerungen</div>
@@ -227,6 +237,46 @@ ${pushHtml()}
 <div class="hint">Tipp: Auf eine Aufgabe nach rechts wischen = erledigt, nach links = auf morgen verschieben.</div>
 </main>${navHtml()}`;
 }
+
+const MONL = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+function renderCal() {
+  const y = ui.cy, mo = ui.cm;
+  const first = Math.floor(Date.UTC(y, mo, 1) / DAY), last = Math.floor(Date.UTC(y, mo + 1, 0) / DAY);
+  const start = first - wdOf(first), end = last + (6 - wdOf(last));
+  const sel = ui.csel;
+  let rows = '';
+  for (let w = start; w <= end; w += 7) {
+    rows += `<div class="kw">${kw(w)}</div>`;
+    for (let n = w; n < w + 7; n++) {
+      const ts = tasksFor(n);
+      const allDone = ts.length && ts.every((t) => t.isDone);
+      const dots = ts.slice(0, 3).map((t) => `<span class="dot ${allDone || t.hasMask ? 'acc' : ''}"></span>`).join('') + (ts.length > 3 ? '<span class="more">+</span>' : '');
+      const out = n < first || n > last;
+      rows += `<button class="cday ${out ? 'out' : ''} ${wdOf(n) >= 5 ? 'we' : ''} ${n === today ? 'istoday' : ''} ${n === sel ? 'sel' : ''}" data-a="calPick" data-n="${n}" aria-label="${WDL[wdOf(n)]} ${dayNum(n)}. ${monName(n)}, ${ts.length} Routinen"><span class="dn">${dayNum(n)}</span><span class="dots">${dots}</span></button>`;
+    }
+  }
+  const ts = tasksFor(sel);
+  const list = ts.length ? ts.map((t) => `<div class="cprev ${t.isDone ? 'done' : ''}">
+<button class="circle sm" data-a="toggle" data-id="${t.r.id}" data-n="${sel}" aria-label="${esc(t.r.name)} ${t.isDone ? 'wieder öffnen' : 'abhaken'}">${t.isDone ? `<span class="ck">${I.check(12, 3.5)}</span>` : '<span></span>'}</button>
+<div class="ctx"><span class="nm">${esc(t.r.name)}${t.hasMask ? ' <span class="mask">+ Haarmaske</span>' : ''}</span><span class="tm">${t.r.time ? esc(t.r.time) + ' Uhr' : 'jederzeit'}</span></div>
+<button class="link muted" data-a="skipOne" data-id="${t.r.id}" data-n="${sel}">Auslassen</button></div>`).join('') : '<div class="empty" style="padding:16px 8px">Nichts geplant.</div>';
+  const isNow = y === dateOf(today).getUTCFullYear() && mo === dateOf(today).getUTCMonth() && sel === today;
+  app.innerHTML = `<header class="head"><div><div class="eyebrow">Kalender</div><h1 class="cal">${MONL[mo]} ${y}</h1></div>
+<div class="calnav">${isNow ? '' : '<button class="chip-today" data-a="calToday">Heute</button>'}<button class="iconbtn" data-a="prevMonth" aria-label="Vorheriger Monat">${I.left}</button><button class="iconbtn" data-a="nextMonth" aria-label="Nächster Monat">${I.right(18)}</button></div></header>
+<main class="content" id="content" style="gap:10px">
+<div class="calgrid" id="calgrid"><div class="kwh">KW</div>${WD.map((w, i) => `<div class="wdh ${i >= 5 ? 'we' : ''}">${w}</div>`).join('')}${rows}</div>
+<div class="calday"><div class="cdh"><span>${WDL[wdOf(sel)]}, ${dayNum(sel)}. ${MONL[dateOf(sel).getUTCMonth()]}</span><button class="link" data-a="pick" data-n="${sel}">Zum Tag ›</button></div>${list}</div>
+</main>${navHtml()}`;
+}
+const setCal = (n) => { const d = dateOf(n); ui.cy = d.getUTCFullYear(); ui.cm = d.getUTCMonth(); ui.csel = n; };
+const shiftMonth = (k) => {
+  let y = ui.cy, mo = ui.cm + k;
+  if (mo < 0) { mo = 11; y--; } if (mo > 11) { mo = 0; y++; }
+  ui.cy = y; ui.cm = mo;
+  const f = Math.floor(Date.UTC(y, mo, 1) / DAY);
+  const t = dateOf(today);
+  ui.csel = t.getUTCFullYear() === y && t.getUTCMonth() === mo ? today : f;
+};
 
 function pushHtml() {
   if (!pushSupported()) return '<div class="hint">Dieser Browser kann keine Push-Erinnerungen. Nutze Chrome und installiere die App auf dem Startbildschirm.</div>';
@@ -296,6 +346,8 @@ function render(keepScroll) {
   applyTheme();
   if (ui.view === 'form' && ui.draft) renderForm();
   else if (ui.view === 'list') renderList();
+  else if (ui.view === 'more') renderMore();
+  else if (ui.view === 'cal') renderCal();
   else { ui.view = 'today'; renderToday(); }
   const c2 = document.getElementById('content');
   if (c2 && keepScroll) c2.scrollTop = top;
@@ -353,7 +405,13 @@ const actions = {
   nextWeek: () => { ui.ws += 7; ui.sel = ui.ws <= today && today < ui.ws + 7 ? today : ui.ws; },
   theme: () => { st.theme = isDark() ? 'light' : 'dark'; save(); },
   setTheme: (el) => { st.theme = el.dataset.v; save(); },
-  toggle: (el) => { const r = findR(el.dataset.id); const t = taskOf(r, ui.sel); setDone(r, ui.sel, !t.isDone); return 'keep'; },
+  toggle: (el) => { const n = el.dataset.n ? +el.dataset.n : ui.sel; const r = findR(el.dataset.id); const t = taskOf(r, n); setDone(r, n, !t.isDone); return 'keep'; },
+  goCal: () => { if (ui.view !== 'cal') setCal(ui.view === 'today' ? ui.sel : today); ui.view = 'cal'; },
+  goMore: () => { ui.view = 'more'; },
+  calPick: (el) => { ui.csel = +el.dataset.n; const d = dateOf(ui.csel); if (d.getUTCMonth() !== ui.cm) { ui.cm = d.getUTCMonth(); ui.cy = d.getUTCFullYear(); } return 'keep'; },
+  calToday: () => { setCal(today); },
+  prevMonth: () => { shiftMonth(-1); },
+  nextMonth: () => { shiftMonth(1); },
   sub: (el) => { const D = doneOf(ui.sel); const k = el.dataset.id + ':' + el.dataset.sub; D[k] = !D[k]; save(); return 'keep'; },
   expand: (el) => { const k = ui.sel + '-' + el.dataset.id; ui.open[k] = !ui.open[k]; return 'keep'; },
   rem: (el) => { const r = findR(el.dataset.id); r.rem = !r.rem; save(); return 'keep'; },
@@ -425,7 +483,7 @@ const actions = {
   },
   doImport: () => { if (pendingImport) { st = pendingImport; st.theme = st.theme || 'auto'; pendingImport = null; save(); } sheet(null); toast('Backup geladen'); },
   skipOne: (el) => {
-    const r = findR(el.dataset.id), n = ui.sel;
+    const r = findR(el.dataset.id), n = el.dataset.n ? +el.dataset.n : ui.sel;
     const snap = JSON.stringify(st);
     r.off = r.off || {}; r.off[n] = true;
     delete ui.open[n + '-' + r.id];
@@ -485,7 +543,7 @@ document.addEventListener('change', (e) => {
 let sw = null;
 document.addEventListener('pointerdown', (e) => {
   const card = e.target.closest('.card[data-swipe]');
-  const strip = e.target.closest('#strip');
+  const strip = e.target.closest('#strip') || e.target.closest('#calgrid');
   if (!card && !strip) return;
   // Bildschirmränder frei lassen für die Zurück-Geste von Android
   const edge = 28;
@@ -514,7 +572,13 @@ function endSwipe() {
   if (!s.on) return;
   suppressClick = true;
   setTimeout(() => { suppressClick = false; }, 350);
-  if (s.strip) { if (Math.abs(s.dx) > 50) { actions[s.dx < 0 ? 'nextWeek' : 'prevWeek'](); render(); } return; }
+  if (s.strip) {
+    if (Math.abs(s.dx) > 50) {
+      if (s.strip.id === 'calgrid') actions[s.dx < 0 ? 'nextMonth' : 'prevMonth'](); else actions[s.dx < 0 ? 'nextWeek' : 'prevWeek']();
+      render();
+    }
+    return;
+  }
   const r = findR(s.card.dataset.swipe);
   const W = s.card.offsetWidth;
   const need = Math.max(110, W * 0.35);
