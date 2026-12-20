@@ -7,6 +7,7 @@ const WDL = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag
 const MON = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'];
 const DAY = 864e5;
 let pushTimer = null;
+const IMP = '<span class="imp" aria-label="wichtig">!</span>';
 const PUSH_DEFAULT = 'https://routinen-push.jonasjauch10.workers.dev';
 
 // ---------- Datum: ein Tag = ganze Zahl (Tage seit 1.1.1970), keine Zeitzonen-Fallen ----------
@@ -129,6 +130,7 @@ const I = {
   plus: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   today: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>',
   list: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>',
+  gear: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   cal: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   more: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
   trash: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'
@@ -170,7 +172,7 @@ function cardHtml(t, n) {
   return `<div class="swipe"><div class="swipe-bg"><span class="l">Erledigt</span><span class="r">Morgen</span></div>
 <div class="card" data-swipe="${r.id}">
 <div class="row"><button class="circle" data-a="toggle" data-id="${r.id}" aria-label="${esc(r.name)} abhaken"><span></span></button>
-<button class="title" data-a="expand" data-id="${r.id}" aria-expanded="${!!ui.open[key]}"><span class="nm">${esc(r.name)}</span><span class="tm">${esc(r.time || '')}</span></button></div>
+<button class="title" data-a="expand" data-id="${r.id}" aria-expanded="${!!ui.open[key]}"><span class="nm">${esc(r.name)}${r.imp ? ' ' + IMP : ''}</span><span class="tm">${esc(r.time || '')}</span></button></div>
 ${subs ? `<div class="subs">${subs}</div>` : ''}${detail}</div></div>`;
 }
 
@@ -195,12 +197,7 @@ function renderToday() {
     return ts.length ? `<div class="sec">${p}</div>` + ts.map((t) => cardHtml(t, n)).join('') : '';
   }).join('');
   const doneHtml = done.length ? '<div class="sec">Erledigt</div>' + done.map((t) => `<button class="doneRow" data-a="toggle" data-id="${t.r.id}" aria-label="${esc(t.r.name)} wieder öffnen"><span class="ck">${I.check(12, 3.5)}</span><span class="nm">${esc(t.r.name)}</span><span class="tm">${esc(t.r.time || '')}</span></button>`).join('') : '';
-  const soon = [1, 2].map((o) => {
-    const d = n + o;
-    const ts = tasksFor(d);
-    const lb = rel === 0 ? (o === 1 ? 'Morgen' : 'Übermorgen') : fmtShort(d);
-    return `<button class="soonRow" data-a="pick" data-n="${d}"><span class="lb">${lb}</span><span class="tx">${ts.length ? ts.map((t) => esc(t.r.name)).join(' · ') : 'Frei'}${ts.some((t) => t.hasMask) ? '<span class="mask"> + Haarmaske</span>' : ''}</span>${I.right(16)}</button>`;
-  }).join('');
+  const drawer = drawerHtml(n, rel);
   const pct = all.length ? Math.round(done.length / all.length * 100) : 0;
   app.innerHTML = `<header class="head"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1></div>
 <button class="iconbtn round" data-a="theme" aria-label="${isDark() ? 'Helles Design' : 'Dunkles Design'}">${isDark() ? I.sun : I.moon}</button></header>
@@ -209,12 +206,40 @@ function renderToday() {
 <button class="arrow" data-a="nextWeek" aria-label="Nächste Woche">${I.right(18)}</button></div>
 <div class="strip" id="strip">${strip}</div>
 <div class="progress"><div class="bar"><div style="width:${pct}%"></div></div><span>${all.length ? done.length + '/' + all.length : '–'}</span></div>
-<main class="content" id="content">${all.length ? '' : '<div class="empty">Nichts geplant. Freier Tag.</div>'}${sections}${doneHtml}<div class="soon"><div><div class="sec" style="padding:0 0 2px">Demnächst</div>${soon}</div></div></main>
-${navHtml()}`;
+<main class="content" id="content">${all.length ? '' : '<div class="empty">Nichts geplant. Freier Tag.</div>'}${sections}${doneHtml}</main>
+${drawer}${navHtml()}`;
+}
+
+const relLabel = (d) => d === today ? 'Heute' : d === today + 1 ? 'Morgen' : d === today + 2 ? 'Übermorgen' : d > today ? 'in ' + (d - today) + ' Tagen' : 'vor ' + (today - d) + ' Tagen';
+function soonItems(n) {
+  const out = [];
+  if ((st.soonMode || 'next') === 'important') {
+    for (let d = n + 1; d <= n + 60 && out.length < 3; d++) tasksFor(d).forEach((t) => { if (t.r.imp && out.length < 3) out.push({ d, t }); });
+  } else {
+    for (let d = n + 1; d <= n + 2; d++) tasksFor(d).forEach((t) => out.push({ d, t }));
+  }
+  return out;
+}
+function drawerHtml(n) {
+  const items = soonItems(n);
+  const open = !!st.soonOpen;
+  const imp = (st.soonMode || 'next') === 'important';
+  const cards = items.map(({ d, t }, i) => {
+    const details = [t.r.time || 'jederzeit'];
+    if (t.subs.length) details.push(t.subs.map((s) => esc(s.label)).join(', '));
+    return `<button class="scard" data-a="pick" data-n="${d}"><span class="sbadge ${d === items[0].d ? 'first' : ''}"><small>${relLabel(d)}</small><b>${WD[wdOf(d)]} ${dayNum(d)}.</b></span>
+<span class="stx"><span class="nm">${esc(t.r.name)}${t.r.imp ? ' ' + IMP : ''}</span><span class="dt">${details.join(' <i>•</i> ')}${t.hasMask ? ' <span class="mask">+ Haarmaske</span>' : ''}</span></span>${I.right(18)}</button>`;
+  }).join('');
+  const empty = imp ? 'Keine wichtigen Termine in den nächsten 60 Tagen. Markiere Routinen beim Bearbeiten als „Wichtig“.' : 'Morgen und übermorgen ist nichts geplant.';
+  return `<section class="drawer ${open ? 'open' : ''}" id="drawer">
+<div class="dhead" id="dhead"><span class="grab"></span>
+<button class="dtoggle" data-a="drawerToggle" aria-expanded="${open}">${I.cal}<span class="dtitle">${imp ? 'Wichtig' : 'Demnächst'}</span><span class="dcount"><span></span>${items.length} ${items.length === 1 ? 'Termin' : 'Termine'}</span></button>
+<button class="iconbtn" data-a="soonMode" aria-label="Anzeige einstellen">${I.gear}</button></div>
+<div class="dbody">${cards || `<div class="hint" style="padding:4px 6px 8px">${empty}</div>`}</div></section>`;
 }
 
 function renderList() {
-  const item = (r) => `<div class="rcard ${r.paused ? 'paused' : ''}"><button class="main" data-a="edit" data-id="${r.id}" aria-label="${esc(r.name)} bearbeiten"><span class="nm">${esc(r.name)}</span><span class="dt">${esc(ruleText(r))} · ${r.time ? esc(r.time) : 'jederzeit'}${r.subs.length ? ' · ' + r.subs.length + ' Teil-Schritte' : ''}</span></button>
+  const item = (r) => `<div class="rcard ${r.paused ? 'paused' : ''}"><button class="main" data-a="edit" data-id="${r.id}" aria-label="${esc(r.name)} bearbeiten"><span class="nm">${esc(r.name)}${r.imp ? ' ' + IMP : ''}</span><span class="dt">${esc(ruleText(r))} · ${r.time ? esc(r.time) : 'jederzeit'}${r.subs.length ? ' · ' + r.subs.length + ' Teil-Schritte' : ''}</span></button>
 ${r.paused ? '' : `<button class="bell ${r.rem ? 'on' : ''}" data-a="rem" data-id="${r.id}" style="margin-right:6px" aria-label="Erinnerung ${esc(r.name)} ${r.rem ? 'ausschalten' : 'einschalten'}">${I.bell(20)}</button>`}</div>`;
   const act = st.routines.filter((r) => !r.paused), pau = st.routines.filter((r) => r.paused);
   app.innerHTML = `<header class="head"><div><div class="eyebrow">${act.length} aktiv${pau.length ? ' · ' + pau.length + ' pausiert' : ''}</div><h1>Routinen</h1></div></header>
@@ -229,6 +254,8 @@ function renderMore() {
 <main class="content" id="content" style="gap:8px">
 <div class="sec">Design</div>
 <div class="seg">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map((x) => `<button class="${st.theme === x[0] ? 'on' : ''}" data-a="setTheme" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
+<div class="sec">Demnächst zeigt</div>
+<div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))">${[['next', 'Nächste Termine'], ['important', 'Wichtige Termine']].map((x) => `<button class="${(st.soonMode || 'next') === x[0] ? 'on' : ''}" data-a="setSoon" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
 <div class="sec">Erinnerungen</div>
 ${pushHtml()}
 <div class="sec">Datensicherung</div>
@@ -325,6 +352,7 @@ ${weekly ? `<div class="wdgrid">${wd}</div>` : ''}
 ${ui.err === 'wd' ? '<div class="err" style="margin-top:0">Bitte mindestens einen Tag wählen.</div>' : ''}
 <div class="preview"><b>Nächste Termine: </b><span id="preview">${previewText(d)}</span></div></div>
 <div class="field">Teil-Schritte (optional)${subs}<button class="addsub" data-a="subadd">+ Teil-Schritt</button></div>
+<label class="switchrow"><span>Wichtig ${IMP}<small>Erscheint in „Demnächst“ im Modus „Wichtige Termine“</small></span><input type="checkbox" data-f="imp" ${d.imp ? 'checked' : ''}></label>
 <label class="switchrow"><span>Push-Erinnerung<small>${st.push ? 'Kommt zur Uhrzeit (nur mit Uhrzeit)' : 'Erst im Tab „Routinen“ einschalten'}</small></span><input type="checkbox" data-f="rem" ${d.rem ? 'checked' : ''}></label>
 ${d.rem && d.time ? `<div class="field">Vorab-Erinnerung<div class="chips">${[0, 10, 15, 30, 60].map((p) => `<button class="chip ${(d.pre || 0) === p ? 'on' : ''}" data-a="pre" data-v="${p}" aria-pressed="${(d.pre || 0) === p}">${p ? p + ' Min.' : 'Aus'}</button>`).join('')}</div>
 ${d.pre ? `<div class="onlyhint">Du bekommst „In ${d.pre} Min.: ${esc(d.name || 'Aufgabe')}“ und zur Uhrzeit „Jetzt: ${esc(d.name || 'Aufgabe')}“.</div>` : ''}</div>` : ''}
@@ -408,6 +436,16 @@ const actions = {
   toggle: (el) => { const n = el.dataset.n ? +el.dataset.n : ui.sel; const r = findR(el.dataset.id); const t = taskOf(r, n); setDone(r, n, !t.isDone); return 'keep'; },
   goCal: () => { if (ui.view !== 'cal') setCal(ui.view === 'today' ? ui.sel : today); ui.view = 'cal'; },
   goMore: () => { ui.view = 'more'; },
+  drawerToggle: () => { st.soonOpen = !st.soonOpen; save(); return 'keep'; },
+  soonMode: () => {
+    const cur = st.soonMode || 'next';
+    sheet(`<h2>„Demnächst“ zeigt</h2>
+<button class="btn ${cur === 'next' ? 'primary' : ''}" data-a="setSoon" data-v="next">Nächste Termine (morgen und übermorgen)</button>
+<button class="btn ${cur === 'important' ? 'primary' : ''}" data-a="setSoon" data-v="important">Wichtige Termine (die nächsten 3)</button>
+<button class="btn" data-a="closeSheet" style="border:0">Schließen</button>`);
+    return 'done';
+  },
+  setSoon: (el) => { st.soonMode = el.dataset.v; st.soonOpen = true; save(); sheet(null); },
   calPick: (el) => { ui.csel = +el.dataset.n; const d = dateOf(ui.csel); if (d.getUTCMonth() !== ui.cm) { ui.cm = d.getUTCMonth(); ui.cy = d.getUTCFullYear(); } return 'keep'; },
   calToday: () => { setCal(today); },
   prevMonth: () => { shiftMonth(-1); },
@@ -536,6 +574,7 @@ document.addEventListener('change', (e) => {
   if (!f || !ui.draft) return;
   if (f === 'rem') { ui.draft.rem = e.target.checked; render(true); }
   if (f === 'time') render(true);
+  if (f === 'imp') ui.draft.imp = e.target.checked;
   if (f === 'paused') { ui.draft.paused = e.target.checked; render(true); }
 });
 
@@ -592,6 +631,28 @@ function endSwipe() {
   } else s.card.style.transform = '';
 }
 document.addEventListener('pointerup', endSwipe);
+
+// Demnächst-Leiste: nach oben wischen = öffnen, nach unten = schließen
+let dg = null;
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('#dhead');
+  const body = e.target.closest('.drawer.open .dbody');
+  if (h || (body && body.scrollTop <= 0)) dg = { y: e.clientY, x: e.clientX, id: e.pointerId, head: !!h };
+});
+document.addEventListener('pointerup', (e) => {
+  if (!dg || e.pointerId !== dg.id) return;
+  const dy = e.clientY - dg.y, dx = e.clientX - dg.x, head = dg.head;
+  dg = null;
+  if (Math.abs(dy) < 30 || Math.abs(dy) < Math.abs(dx) * 1.5) return;
+  const want = dy < 0;
+  if (!head && want) return; // im Inhalt nur nach unten schließen
+  if (!!st.soonOpen !== want) {
+    st.soonOpen = want; save();
+    suppressClick = true; setTimeout(() => { suppressClick = false; }, 350);
+    render(true);
+  }
+});
+document.addEventListener('pointercancel', () => { dg = null; });
 document.addEventListener('pointercancel', () => { if (sw && sw.card) { sw.card.classList.add('anim'); sw.card.style.transform = ''; } sw = null; });
 
 // ---------- Push-Erinnerungen ----------
