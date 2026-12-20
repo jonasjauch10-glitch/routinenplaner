@@ -11,12 +11,29 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div id="app"></div>
 <div id="sheet" hidden></div>
 <div id="toast" hidden></div>
-<script src="app.js"></script>
+<script>
+// Notfall-Anzeige, falls die App nicht startet
+window.addEventListener('error', function () {
+  setTimeout(function () {
+    var app = document.getElementById('app');
+    if (app && !app.children.length) {
+      app.innerHTML = '<div style="padding:40px 24px;font-family:system-ui,sans-serif;display:flex;flex-direction:column;gap:16px"><h1 style="margin:0;font-size:22px">Die App konnte nicht starten</h1><p style="margin:0;color:#5B616B">Tippe auf den Knopf, um die neueste Version zu laden. Deine Daten bleiben erhalten.</p><button id="fixbtn" style="min-height:48px;border:0;border-radius:14px;background:#0F766E;color:#fff;font-size:16px;font-weight:600">Neu laden</button></div>';
+      document.getElementById('fixbtn').addEventListener('click', function () {
+        var jobs = [];
+        if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+        if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== 'routinen-config'; }).map(function (k) { return caches.delete(k); })); }));
+        Promise.all(jobs).then(function () { location.replace(location.pathname + '?r=' + Date.now()); });
+      });
+    }
+  }, 50);
+});
+</script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
