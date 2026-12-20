@@ -1,5 +1,5 @@
-const CACHE = 'routinen-v2';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
+const CACHE = 'routinen-v3';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -8,7 +8,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== 'routinen-config').map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -25,4 +25,29 @@ self.addEventListener('fetch', (e) => {
       })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('index.html')))
   );
+});
+
+// ---------- Push-Erinnerungen ----------
+self.addEventListener('push', (e) => {
+  e.waitUntil((async () => {
+    let items = [];
+    try {
+      const c = await caches.open('routinen-config');
+      const cfg = await (await c.match('config')).json();
+      const res = await fetch(cfg.url + '/pending?id=' + encodeURIComponent(cfg.id));
+      items = (await res.json()).items || [];
+    } catch (err) { /* ohne Text */ }
+    if (!items.length) items = [{ title: 'Routinen', body: 'Eine Routine ist fällig.' }];
+    await Promise.all(items.map((x) => self.registration.showNotification(x.title, {
+      body: x.body, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: x.tag || undefined, data: { url: './' }
+    })));
+  })());
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+    for (const c of cs) if ('focus' in c) return c.focus();
+    return self.clients.openWindow('./');
+  }));
 });

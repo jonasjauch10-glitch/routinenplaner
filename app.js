@@ -49,7 +49,7 @@ function seed() {
 
 let st;
 try { st = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { st = seed(); }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} schedulePushSync(); };
 // Standard-Routinen, die erst in der Zukunft starten würden, beginnen ab Montag dieser Woche
 (function migrate() {
   const t0 = todayN(), mon = t0 - wdOf(t0);
@@ -215,11 +215,21 @@ ${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
 <div class="hint">Antippen zum Bearbeiten, Pausieren oder Löschen. Glocke = Erinnerung.</div>
 <div class="sec">Design</div>
 <div class="seg">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map((x) => `<button class="${st.theme === x[0] ? 'on' : ''}" data-a="setTheme" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
+<div class="sec">Erinnerungen</div>
+${pushHtml()}
 <div class="sec">Datensicherung</div>
 <div class="btnrow"><button class="btn" data-a="exportData">Backup speichern</button><button class="btn" data-a="importData">Backup laden</button></div>
 <div class="hint">Alles wird dauerhaft nur auf diesem Handy gespeichert. Das Backup ist eine Datei, mit der du Routinen und Fortschritt nach einem Browser-Reset oder auf einem neuen Handy wiederherstellst.</div>
 <div class="hint">Tipp: Auf eine Aufgabe nach rechts wischen = erledigt, nach links = auf morgen verschieben.</div>
 </main>${navHtml()}`;
+}
+
+function pushHtml() {
+  if (!pushSupported()) return '<div class="hint">Dieser Browser kann keine Push-Erinnerungen. Nutze Chrome und installiere die App auf dem Startbildschirm.</div>';
+  if (st.push) return `<div class="switchrow"><span>Erinnerungen sind aktiv<small>Für Routinen mit Glocke und Uhrzeit</small></span><span style="color:var(--accent)">${I.check(22, 3)}</span></div>
+<div class="btnrow"><button class="btn" data-a="pushTest">Test senden</button><button class="btn" data-a="pushOff">Ausschalten</button></div>`;
+  return `<label class="field">Adresse deines Push-Dienstes<input class="inp" id="pushUrl" type="url" inputmode="url" placeholder="https://routinen-push.….workers.dev" value="${esc(st.pushUrl || '')}" autocomplete="off"></label>
+<button class="btn primary" data-a="pushOn">Erinnerungen aktivieren</button>`;
 }
 
 function previewText(d) {
@@ -261,7 +271,7 @@ ${weekly ? `<div class="wdgrid">${wd}</div>` : ''}
 ${ui.err === 'wd' ? '<div class="err" style="margin-top:0">Bitte mindestens einen Tag wählen.</div>' : ''}
 <div class="preview"><b>Nächste Termine: </b><span id="preview">${previewText(d)}</span></div></div>
 <div class="field">Teil-Schritte (optional)${subs}<button class="addsub" data-a="subadd">+ Teil-Schritt</button></div>
-<label class="switchrow"><span>Push-Erinnerung<small>Kommt in Schritt 4 dazu</small></span><input type="checkbox" data-f="rem" ${d.rem ? 'checked' : ''}></label>
+<label class="switchrow"><span>Push-Erinnerung<small>${st.push ? 'Kommt zur Uhrzeit (nur mit Uhrzeit)' : 'Erst im Tab „Routinen“ einschalten'}</small></span><input type="checkbox" data-f="rem" ${d.rem ? 'checked' : ''}></label>
 ${edit}
 </main>
 <footer class="ffoot"><button class="btn" data-a="cancel">Abbrechen</button><button class="btn primary" data-a="save">Speichern</button></footer>`;
@@ -401,6 +411,13 @@ const actions = {
     return 'done';
   },
   doImport: () => { if (pendingImport) { st = pendingImport; st.theme = st.theme || 'auto'; pendingImport = null; save(); } sheet(null); toast('Backup geladen'); },
+  pushOn: () => { enablePush(); return 'done'; },
+  pushOff: () => { disablePush(); return 'done'; },
+  pushTest: () => {
+    fetch(st.pushUrl + '/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.pushId }) })
+      .then((r) => toast(r.ok ? 'Test gesendet' : 'Test fehlgeschlagen')).catch(() => toast('Push-Dienst nicht erreichbar'));
+    return 'done';
+  },
   undo: () => { if (undoSnap) { st = JSON.parse(undoSnap); save(); undoSnap = null; } document.getElementById('toast').hidden = true; return 'keep'; },
   pp: (el) => { sheet(null); postpone(findR(el.dataset.id), +el.dataset.n, el.dataset.v === '1'); return 'done'; },
   closeSheet: () => { sheet(null); return 'done'; }
@@ -487,13 +504,85 @@ function endSwipe() {
 document.addEventListener('pointerup', endSwipe);
 document.addEventListener('pointercancel', () => { if (sw && sw.card) { sw.card.classList.add('anim'); sw.card.style.transform = ''; } sw = null; });
 
+// ---------- Push-Erinnerungen ----------
+function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+const u8 = (b64) => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
+function pushItems() {
+  const items = [], now = Date.now();
+  for (let n = today; n < today + 14; n++) {
+    st.routines.forEach((r) => {
+      if (!r.rem || !r.time || !occurs(r, n)) return;
+      const t = taskOf(r, n);
+      if (t.isDone) return;
+      const [h, mi] = r.time.split(':').map(Number);
+      const d = dateOf(n);
+      const at = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, mi).getTime();
+      if (at <= now) return;
+      const hl = t.subs.filter((s) => s.hl).map((s) => s.label);
+      const body = t.subs.length ? (hl.length ? 'Heute mit ' + hl.join(', ') + ' · ' : '') + t.subs.map((s) => s.label).join(' · ') : 'Jetzt fällig';
+      items.push({ t: at, title: r.name, body, tag: r.id + '-' + n });
+    });
+  }
+  return items;
+}
+let pushTimer = null;
+function schedulePushSync() { if (!st || !st.push) return; clearTimeout(pushTimer); pushTimer = setTimeout(syncPush, 1500); }
+async function syncPush() {
+  if (!st.push || !st.pushUrl || !pushSupported()) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    await fetch(st.pushUrl + '/schedule', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.pushId, sub: { endpoint: sub.endpoint }, items: pushItems() }) });
+  } catch (e) { /* offline: beim nächsten Öffnen erneut */ }
+}
+async function writePushConfig() {
+  const c = await caches.open('routinen-config');
+  await c.put('config', new Response(JSON.stringify({ url: st.pushUrl, id: st.pushId }), { headers: { 'Content-Type': 'application/json' } }));
+}
+async function enablePush() {
+  const el = document.getElementById('pushUrl');
+  let url = (el ? el.value : st.pushUrl || '').trim().replace(/\/+$/, '');
+  if (url && !/^https?:\/\//.test(url)) url = 'https://' + url;
+  if (!/^https:\/\/[^\s/]+\.[^\s/]+$/.test(url)) { toast('Bitte die Adresse deines Push-Dienstes eintragen'); return; }
+  st.pushUrl = url; save();
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Benachrichtigungen wurden nicht erlaubt'); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const { key } = await (await fetch(url + '/vapid')).json();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key) });
+    st.pushId = st.pushId || (uid() + uid() + uid());
+    st.push = true; save();
+    await writePushConfig();
+    await syncPush();
+    await fetch(url + '/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.pushId }) });
+    toast('Erinnerungen aktiv');
+  } catch (e) {
+    toast('Hat nicht geklappt: Push-Dienst prüfen');
+  }
+  render(true);
+}
+async function disablePush() {
+  try {
+    await fetch(st.pushUrl + '/schedule', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.pushId, sub: { endpoint: 'https://none.invalid' }, items: [] }) });
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) await sub.unsubscribe();
+  } catch (e) {}
+  st.push = false; save(); render(true); toast('Erinnerungen ausgeschaltet');
+}
+
 // ---------- Tageswechsel, während die App offen ist ----------
 function checkDay() {
   const t = todayN();
   if (t !== today) { const wasToday = ui.sel === today; today = t; if (wasToday && ui.view === 'today') goTo(t); render(true); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkDay(); schedulePushSync(); } });
 setInterval(checkDay, 60000);
 
 render();
+schedulePushSync();
+if (st.push) writePushConfig().catch(() => {});
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
