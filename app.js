@@ -32,7 +32,8 @@ const days7 = (...ix) => WD.map((_, i) => ix.includes(i));
 
 // ---------- Startdaten ----------
 function seed() {
-  const S0 = fromIso('2026-12-21');
+  const t0 = todayN();
+  const S0 = t0 - wdOf(t0); // Montag dieser Woche
   const base = () => ({ start: S0, n: 1, rem: true, paused: false, skips: {}, extra: {}, anchors: [], subs: [] });
   return {
     v: 1, theme: 'auto', done: {},
@@ -49,6 +50,11 @@ function seed() {
 let st;
 try { st = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { st = seed(); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+// Standard-Routinen, die erst in der Zukunft starten würden, beginnen ab Montag dieser Woche
+(function migrate() {
+  const t0 = todayN(), mon = t0 - wdOf(t0);
+  st.routines.forEach((r) => { if (['hair', 'wash', 'trash', 'gel'].includes(r.id) && r.start > t0) r.start = mon; });
+})();
 save();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
@@ -209,6 +215,9 @@ ${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
 <div class="hint">Antippen zum Bearbeiten, Pausieren oder Löschen. Glocke = Erinnerung.</div>
 <div class="sec">Design</div>
 <div class="seg">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map((x) => `<button class="${st.theme === x[0] ? 'on' : ''}" data-a="setTheme" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>
+<div class="sec">Datensicherung</div>
+<div class="btnrow"><button class="btn" data-a="exportData">Backup speichern</button><button class="btn" data-a="importData">Backup laden</button></div>
+<div class="hint">Alles wird dauerhaft nur auf diesem Handy gespeichert. Das Backup ist eine Datei, mit der du Routinen und Fortschritt nach einem Browser-Reset oder auf einem neuen Handy wiederherstellst.</div>
 <div class="hint">Tipp: Auf eine Aufgabe nach rechts wischen = erledigt, nach links = auf morgen verschieben.</div>
 </main>${navHtml()}`;
 }
@@ -230,16 +239,16 @@ function renderForm() {
     const qs = WD.map((_, q) => q).filter((q) => !weekly || d.wd[q]);
     const any = qs.some((q) => s.only[q]);
     const cols = Math.max(1, qs.length);
+    const showOnly = d.rep !== 'once' && qs.length > 1;
     return `<div class="subcard"><div class="top"><input class="inp" data-f="sublabel" data-j="${j}" value="${esc(s.label)}" placeholder="z. B. Spülung" aria-label="Teil-Schritt">
 <button class="star ${s.hl ? 'on' : ''}" data-a="subhl" data-j="${j}" aria-label="Hervorheben" aria-pressed="${s.hl}">${I.star(18)}</button>
 <button class="x" data-a="subdel" data-j="${j}" aria-label="Teil-Schritt entfernen">${I.x}</button></div>
-<div class="only">Nur an<div class="g" style="grid-template-columns:repeat(${cols},minmax(0,1fr));${cols < 5 ? 'max-width:' + cols * 52 + 'px' : ''}">${qs.map((q) => `<button class="wdc ${s.only[q] ? 'on' : ''}" data-a="subonly" data-j="${j}" data-i="${q}" aria-pressed="${!!s.only[q]}">${WD[q]}</button>`).join('')}</div></div>
-<div class="onlyhint">${any ? 'Erscheint nur an diesen Tagen.' : 'Kein Tag gewählt: erscheint an jedem Termin.'}</div></div>`;
+${showOnly ? `<div class="only">Nur an<div class="g" style="grid-template-columns:repeat(${cols},minmax(0,1fr));${cols < 5 ? 'max-width:' + cols * 52 + 'px' : ''}">${qs.map((q) => `<button class="wdc ${s.only[q] ? 'on' : ''}" data-a="subonly" data-j="${j}" data-i="${q}" aria-pressed="${!!s.only[q]}">${WD[q]}</button>`).join('')}</div></div>
+<div class="onlyhint">${any ? 'Erscheint nur an diesen Tagen.' : 'Kein Tag gewählt: erscheint an jedem Termin.'}</div>` : ''}</div>`;
   }).join('');
   const edit = d.id ? `<label class="switchrow"><span>Routine pausieren<small>${d.paused ? 'Pausiert: erscheint nicht im Plan' : 'Aktiv: erscheint im Plan'}</small></span><input type="checkbox" role="switch" data-f="paused" ${d.paused ? 'checked' : ''}></label>
 <div class="sep"></div>
-${ui.confirmDel ? `<div class="confirm"><span>Routine wirklich löschen? Das lässt sich nicht rückgängig machen.</span><div class="btnrow"><button class="btn" data-a="noDel">Behalten</button><button class="btn danger" data-a="doDel">Löschen</button></div></div>`
-    : `<button class="delbtn" data-a="askDel">${I.trash}Routine löschen</button>`}` : '';
+<button class="delbtn" data-a="askDel">${I.trash}Routine löschen</button>` : '';
   app.innerHTML = `<header class="fhead"><h1>${d.id ? 'Routine bearbeiten' : 'Neue Aufgabe'}</h1><button class="iconbtn" data-a="cancel" aria-label="Schließen">${I.x}</button></header>
 <main class="content form" id="content">
 <label class="field">Name<input class="inp" data-f="name" value="${esc(d.name)}" placeholder="z. B. Pflanzen gießen" autocomplete="off"></label>
@@ -270,7 +279,7 @@ function render(keepScroll) {
 }
 
 // ---------- Hinweise / Abfragen ----------
-let toastTimer = null, undoSnap = null;
+let toastTimer = null, undoSnap = null, pendingImport = null;
 function toast(msg, undo) {
   const el = document.getElementById('toast');
   undoSnap = undo ? JSON.stringify(st) : null;
@@ -333,9 +342,12 @@ const actions = {
   subdel: (el) => { ui.draft.subs.splice(+el.dataset.j, 1); return 'keep'; },
   subhl: (el) => { const s = ui.draft.subs[+el.dataset.j]; s.hl = !s.hl; return 'keep'; },
   subonly: (el) => { const s = ui.draft.subs[+el.dataset.j]; const i = +el.dataset.i; s.only[i] = !s.only[i]; return 'keep'; },
-  askDel: () => { ui.confirmDel = true; return 'keep'; },
-  noDel: () => { ui.confirmDel = false; return 'keep'; },
-  doDel: () => { st.routines = st.routines.filter((r) => r.id !== ui.draft.id); save(); ui.view = ui.back === 'form' ? 'list' : ui.back; ui.draft = null; toast('Routine gelöscht'); },
+  askDel: () => {
+    sheet(`<h2>„${esc(ui.draft.name || 'Routine')}“ löschen?</h2><p>Die Routine verschwindet aus allen Tagen. Das lässt sich nicht rückgängig machen.</p>
+<div class="btnrow"><button class="btn" data-a="closeSheet">Behalten</button><button class="btn danger" data-a="doDel">Löschen</button></div>`);
+    return 'done';
+  },
+  doDel: () => { sheet(null); st.routines = st.routines.filter((r) => r.id !== ui.draft.id); save(); ui.view = ui.back === 'form' ? 'list' : ui.back; ui.draft = null; toast('Routine gelöscht'); },
   save: () => {
     const d = ui.draft;
     d.name = d.name.trim();
@@ -355,6 +367,40 @@ const actions = {
       goTo(first); toast('Angelegt');
     }
   },
+  exportData: () => {
+    const name = 'routinen-backup-' + isoOf(today) + '.json';
+    const blob = new Blob([JSON.stringify(st, null, 1)], { type: 'application/json' });
+    const file = typeof File === 'function' ? new File([blob], name, { type: 'application/json' }) : null;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: 'Routinen-Backup' }).catch(() => {});
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast('Backup gespeichert (Downloads)');
+    }
+    return 'done';
+  },
+  importData: () => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'application/json,.json';
+    inp.addEventListener('change', () => {
+      const f = inp.files && inp.files[0];
+      if (!f) return;
+      f.text().then((txt) => {
+        let data;
+        try { data = JSON.parse(txt); } catch (e) { data = null; }
+        if (!data || !Array.isArray(data.routines) || typeof data.done !== 'object') { toast('Diese Datei ist kein gültiges Backup'); return; }
+        pendingImport = data;
+        sheet(`<h2>Backup laden?</h2><p>${data.routines.length} Routinen werden geladen. Deine aktuellen Daten auf diesem Handy werden dabei ersetzt.</p>
+<div class="btnrow"><button class="btn" data-a="closeSheet">Abbrechen</button><button class="btn primary" data-a="doImport">Laden</button></div>`);
+      });
+    });
+    inp.click();
+    return 'done';
+  },
+  doImport: () => { if (pendingImport) { st = pendingImport; st.theme = st.theme || 'auto'; pendingImport = null; save(); } sheet(null); toast('Backup geladen'); },
   undo: () => { if (undoSnap) { st = JSON.parse(undoSnap); save(); undoSnap = null; } document.getElementById('toast').hidden = true; return 'keep'; },
   pp: (el) => { sheet(null); postpone(findR(el.dataset.id), +el.dataset.n, el.dataset.v === '1'); return 'done'; },
   closeSheet: () => { sheet(null); return 'done'; }
@@ -398,14 +444,17 @@ document.addEventListener('pointerdown', (e) => {
   const card = e.target.closest('.card[data-swipe]');
   const strip = e.target.closest('#strip');
   if (!card && !strip) return;
+  // Bildschirmränder frei lassen für die Zurück-Geste von Android
+  const edge = 28;
+  if (e.clientX < edge || e.clientX > window.innerWidth - edge) return;
   sw = { card, strip, x: e.clientX, y: e.clientY, dx: 0, on: false, id: e.pointerId };
 });
 document.addEventListener('pointermove', (e) => {
   if (!sw || e.pointerId !== sw.id) return;
   const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
   if (!sw.on) {
-    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) sw.on = true;
-    else if (Math.abs(dy) > 12) { sw = null; return; }
+    if (Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy) * 1.6) { sw.on = true; sw.x = e.clientX; }
+    else if (Math.abs(dy) > 14) { sw = null; return; }
     else return;
   }
   sw.dx = dx;
@@ -422,14 +471,15 @@ function endSwipe() {
   if (!s.on) return;
   suppressClick = true;
   setTimeout(() => { suppressClick = false; }, 350);
-  if (s.strip) { actions[s.dx < 0 ? 'nextWeek' : 'prevWeek'](); render(); return; }
+  if (s.strip) { if (Math.abs(s.dx) > 50) { actions[s.dx < 0 ? 'nextWeek' : 'prevWeek'](); render(); } return; }
   const r = findR(s.card.dataset.swipe);
   const W = s.card.offsetWidth;
+  const need = Math.max(110, W * 0.35);
   s.card.classList.add('anim');
-  if (s.dx > 90) {
+  if (s.dx > need) {
     s.card.style.transform = `translateX(${W}px)`;
     setTimeout(() => { setDone(r, ui.sel, true); render(true); toast(r.name + ' erledigt', false); }, 180);
-  } else if (s.dx < -90) {
+  } else if (s.dx < -need) {
     s.card.style.transform = `translateX(${-W}px)`;
     setTimeout(() => { render(true); askPostpone(r, ui.sel); }, 180);
   } else s.card.style.transform = '';
