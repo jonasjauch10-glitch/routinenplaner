@@ -244,16 +244,18 @@ test('Ausschalten ohne Netz meldet das Handy trotzdem ab', async (p) => {
   }), 1);
 });
 async function pushInSw({ local, pending, fail }) {
-  const shown = [], store = new Map(), h = {};
+  const shown = [], opts = [], sent = [], store = new Map(), h = {};
   const res = (o) => ({ json: async () => JSON.parse(JSON.stringify(o)), clone() { return this; } });
   store.set('config', res({ url: 'https://x.example', id: 'id', silent: false }));
   if (local) store.set('items', res(local));
   const cache = { match: async (k) => store.get(k), put: async (k, v) => { store.set(k, v instanceof Response ? res(await v.clone().json()) : v); }, addAll: async () => {} };
-  const g = { self: { addEventListener: (n, f) => { h[n] = f; }, registration: { showNotification: async (t, o) => { shown.push(t); } }, clients: {}, location: { origin: 'https://a.example' } }, caches: { open: async () => cache, match: async (k) => store.get(k) },
-    fetch: async () => { if (fail) throw new Error('offline'); return res({ items: pending || [] }); }, Response, Request, URL, Date, Promise, Set, encodeURIComponent, setTimeout, clearTimeout };
+  const reg = { showNotification: async (t, o) => { shown.push(t); opts.push(o); }, getNotifications: async () => [], pushManager: { getSubscription: async () => ({ endpoint: 'https://p.example/1' }) } };
+  const g = { self: { addEventListener: (n, f) => { h[n] = f; }, registration: reg, clients: { matchAll: async () => [] }, location: { origin: 'https://a.example' } }, caches: { open: async () => cache, match: async (k) => store.get(k) },
+    fetch: async (u, o) => { if (fail) throw new Error('offline'); if (o && o.body) sent.push(JSON.parse(o.body)); return res({ items: pending || [] }); }, Response, Request, URL, Date, Promise, Set, encodeURIComponent, setTimeout, clearTimeout };
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), g);
   const fire = async () => { let w; h.push({ waitUntil: (x) => { w = x; } }); await w; };
-  await fire(); return { shown, fire };
+  const done = async (tag) => { let w; h.notificationclick({ action: 'done', notification: { tag, close() {} }, waitUntil: (x) => { w = x; } }); await w; };
+  await fire(); return { shown, fire, opts, sent, store, done };
 }
 test('Push zeigt den richtigen Text auch ohne Netz', async () => {
   const { shown } = await pushInSw({ local: [{ t: Date.now() - 5000, title: 'Gesichtsgel', body: '', tag: 'g-1' }, { t: Date.now() + 9e6, title: 'Später', body: '', tag: 's-1' }], fail: true });
@@ -263,6 +265,29 @@ test('Push zeigt dieselbe Erinnerung nicht zweimal; Test-Push zeigt nur den Test
   const now = Date.now(), it = { t: now - 5000, title: 'Gesichtsgel', body: '', tag: 'g-1' };
   const { shown, fire } = await pushInSw({ local: [it], pending: [it, { t: now, title: 'Test', body: '', tag: 'test' }] });
   await fire(); assert.deepEqual(shown, ['Gesichtsgel', 'Test']);
+});
+test('Benachrichtigung hat „Erledigt“, der Test-Push nicht', async () => {
+  const now = Date.now();
+  const { opts } = await pushInSw({ local: [{ t: now - 5000, title: 'A', body: '', tag: 'gel-20810' }] });
+  const b = await pushInSw({ pending: [{ t: now, title: 'Test', body: '', tag: 'test' }] });
+  assert.deepEqual([opts[0].actions.length, b.opts[0].actions.length], [1, 0]);
+});
+test('„Erledigt“ auf der Vorab-Meldung bestellt auch die Hauptmeldung ab', async () => {
+  const now = Date.now(), main = { t: now + 9e5, title: 'Jetzt: A', body: '', tag: 'my-id-20810' }, other = { t: now + 9e5, title: 'B', body: '', tag: 'gel-20810' };
+  const w = await pushInSw({ local: [{ t: now - 5000, title: 'In 15 Min.: A', body: '', tag: 'my-id-20810-pre' }, main, other], pending: [{ ...main, t: now }] });
+  await w.done('my-id-20810-pre');
+  assert.ok(w.store.has('tick/my-id-20810'));
+  assert.deepEqual(w.sent[0].items.map((x) => x.title), ['B']);
+  await w.fire(); assert.deepEqual(w.shown, ['In 15 Min.: A']); // kommt der Push trotzdem, bleibt er still
+});
+test('App übernimmt „Erledigt“ aus der Benachrichtigung mit allen Teil-Schritten', async (p) => {
+  await p.evaluate(async () => { const c = await caches.open('routinen-config'); await c.put('tick/hair-' + today, new Response('1')); await c.put('tick/weg-' + today, new Response('1')); });
+  await p.reload(); await p.waitForTimeout(400);
+  assert.deepEqual(await p.evaluate(async () => [taskOf(findR('hair'), today).isDone, (await (await caches.open('routinen-config')).keys()).length, document.querySelectorAll('.doneRow').length]), [true, 0, 1]);
+});
+test('Erinnerungen reichen 4 Wochen, höchstens 300, die nächsten zuerst', async (p) => {
+  const r = await p.evaluate(() => { const a = pushItems(); for (let i = 0; i < 15; i++) st.routines.push({ ...findR('gel'), id: 'x' + i, rep: 'daily' }); const b = pushItems(); return [a[a.length - 1].t > Date.now() + 26 * 864e5, b.length, b.every((x, i) => !i || x.t >= b[i - 1].t)]; });
+  assert.deepEqual(r, [true, 300, true]);
 });
 async function worker(items, status) {
   const src = fs.readFileSync(path.join(ROOT, 'push-worker/worker.js'), 'utf8').replace('export default', 'globalThis.W =');

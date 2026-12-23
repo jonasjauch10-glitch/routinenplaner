@@ -314,7 +314,7 @@ ${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
 </main>${navHtml()}`;
 }
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const SVG = (p, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const MI = {
   design: SVG('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.3-1.7-.4-1.2.4-2.3 1.7-2.3H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15.5" cy="7.5" r="1"/>'),
@@ -366,7 +366,7 @@ ${MORE.map((x) => `<button class="mrow" data-a="openSub" data-v="${x[0]}"><span 
 </section>
 <div class="sec">Ton</div>
 <section class="panel pad">${choice(!st.pushSilent, 'setSilent', '0', 'Standard-Ton', 'Ton und Vibration wie bei deinem Handy eingestellt')}${choice(!!st.pushSilent, 'setSilent', '1', 'Lautlos', 'Benachrichtigung erscheint ohne Ton')}</section>
-<div class="hint">Bereits abgehakte oder ausgelassene Termine erinnern nicht. Öffne die App mindestens alle 2 Wochen einmal, damit die Termine aktuell bleiben.</div>`;
+<div class="hint">Bereits abgehakte oder ausgelassene Termine erinnern nicht. Mit „Erledigt“ in der Benachrichtigung hakst du die ganze Aufgabe ab, ohne die App zu öffnen. Öffne die App mindestens alle 4 Wochen einmal, damit die Termine aktuell bleiben.</div>`;
     }
   } else if (ui.sub === 'backup') {
     body = `<section class="panel pad"><button class="btn primary" data-a="exportData">Backup speichern / exportieren</button><button class="btn" data-a="importData">Backup laden / importieren</button><small class="mut">${backupText()}</small></section>
@@ -394,7 +394,7 @@ ${helpRow('♻', 'Wiederherstellen', 'In „Routine bearbeiten“ unter „Ausge
       : u === 'off' ? '<span class="badge">Offline, kein Check möglich</span>' : '<span class="badge">Suche nach Updates …</span>';
     body = `<section class="panel pad about"><img src="icons/icon-192.png" alt="" width="64" height="64"><b class="aname">RoutinenPlaner</b><small class="mut">Version v${APP_VERSION}</small>${badge}</section>
 <div class="sec">Datenschutz</div><section class="panel pad"><div class="hrow"><span class="hic">🔒</span><span><b>Lokal & Offline-First</b><small>Routinen und Fortschritt bleiben nur auf diesem Handy. Für Erinnerungen gehen nur Name und Uhrzeit der nächsten Termine an deinen eigenen Push-Dienst.</small></span></div></section>
-<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>Monatliche Erinnerung ans Backup</li><li>„Offen von gestern“: verpasste Aufgaben abhaken, nachholen oder verwerfen</li><li>Zurück-Taste des Handys funktioniert in der App</li><li>Verschieben: keine verlorenen Aufgaben, Haarmaske wandert mit</li><li>Zuverlässigere Erinnerungen, auch bei schlechtem Netz</li><li>Schneller Start bei langsamer Verbindung</li><li>Backup und Daten besser abgesichert</li></ul></section>`;
+<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>Knopf „Erledigt“ direkt in der Benachrichtigung</li><li>Erinnerungen reichen 4 Wochen im Voraus</li><li>Monatliche Erinnerung ans Backup</li><li>„Offen von gestern“: verpasste Aufgaben abhaken, nachholen oder verwerfen</li><li>Zurück-Taste des Handys funktioniert in der App</li><li>Verschieben: keine verlorenen Aufgaben, Haarmaske wandert mit</li><li>Zuverlässigere Erinnerungen, auch bei schlechtem Netz</li><li>Schneller Start bei langsamer Verbindung</li><li>Backup und Daten besser abgesichert</li></ul></section>`;
     if (!ui.upd) checkUpdate();
   }
   app.innerHTML = `<header class="head"><div><button class="backlink" data-a="backSub">${MI.back}Mehr</button><h1>${sub[1]}</h1></div></header>
@@ -840,7 +840,7 @@ function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' 
 const u8 = (b64) => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
 function pushItems() {
   const items = [], now = Date.now();
-  for (let n = today; n < today + 14; n++) {
+  for (let n = today; n < today + 28; n++) {
     st.routines.forEach((r) => {
       if (!r.rem || !r.time || !occurs(r, n)) return;
       const t = taskOf(r, n);
@@ -855,7 +855,22 @@ function pushItems() {
       if (r.pre > 0 && at - r.pre * 60000 > now) items.push({ t: at - r.pre * 60000, title: 'In ' + r.pre + ' Min.: ' + r.name, body: 'Um ' + r.time + ' Uhr' + (t.subs.length ? ' · ' + t.subs.map((s) => s.label).join(' · ') : ''), tag: r.id + '-' + n + '-pre' });
     });
   }
-  return items;
+  return items.sort((a, b) => a.t - b.t).slice(0, 300); // mehr nimmt der Push-Dienst nicht an
+}
+// Häkchen übernehmen, die über „Erledigt“ in einer Benachrichtigung gesetzt wurden (sw.js legt sie unter tick/<Routine>-<Tag> ab)
+async function applyTicks() {
+  try {
+    const c = await caches.open('routinen-config');
+    let changed = false;
+    for (const req of await c.keys()) {
+      const m = /\/tick\/([\w-]+)-(\d+)$/.exec(new URL(req.url).pathname);
+      if (!m) continue;
+      const r = findR(m[1]);
+      if (r && occurs(r, +m[2])) { setDone(r, +m[2], true); changed = true; }
+      await c.delete(req);
+    }
+    if (changed && ui.view !== 'form') render(true);
+  } catch (e) {}
 }
 function schedulePushSync() { if (!st || !st.push) return; clearTimeout(pushTimer); pushTimer = setTimeout(syncPush, 1500); }
 async function subscribePush(reg) {
@@ -866,6 +881,7 @@ async function subscribePush(reg) {
 async function syncPush() {
   clearTimeout(pushTimer); pushTimer = null;
   if (!st.push || !st.pushUrl || !pushSupported()) return false;
+  await applyTicks();
   const items = pushItems();
   try {
     // Kopie auf dem Handy: So kennt die Benachrichtigung ihren Text auch ohne Netz
@@ -874,7 +890,9 @@ async function syncPush() {
     let sub = await reg.pushManager.getSubscription();
     if (!sub && Notification.permission === 'granted') sub = await subscribePush(reg);
     if (!sub) return false;
-    const res = await fetch(st.pushUrl + '/schedule', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.pushId, sub: { endpoint: sub.endpoint }, items }) });
+    const body = JSON.stringify({ id: st.pushId, sub: { endpoint: sub.endpoint }, items });
+    // keepalive: läuft weiter, wenn die App gerade geschlossen wird (Browser erlauben das nur bis 64 KB)
+    const res = await fetch(st.pushUrl + '/schedule', { method: 'POST', keepalive: new Blob([body]).size < 60000, headers: { 'Content-Type': 'application/json' }, body });
     await store;
     return res.ok;
   } catch (e) { return false; /* offline: beim nächsten Öffnen erneut */ }
@@ -923,7 +941,7 @@ function checkDay() {
   if (t !== today) { const wasToday = ui.sel === today; today = t; if (wasToday && ui.view === 'today') goTo(t); render(true); }
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { checkDay(); schedulePushSync(); }
+  if (!document.hidden) { checkDay(); applyTicks(); schedulePushSync(); }
   else if (pushTimer) syncPush(); // App wird verlassen: offene Änderungen sofort melden
 });
 window.addEventListener('online', schedulePushSync);
@@ -958,6 +976,8 @@ setInterval(checkDay, 60000);
 if (histDepth()) history.replaceState(null, '');
 render();
 booted = true;
+applyTicks();
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', applyTicks);
 schedulePushSync();
 if (st.push) writePushConfig().catch(() => {});
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
