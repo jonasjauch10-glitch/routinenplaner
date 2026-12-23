@@ -1,5 +1,5 @@
-const CACHE = 'routinen-v14';
-const FILES = ['./', 'index.html', 'style.css?v=14', 'app.js?v=14', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/badge-96.png'];
+const CACHE = 'routinen-v15';
+const FILES = ['./', 'index.html', 'style.css?v=15', 'app.js?v=15', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -43,7 +43,7 @@ async function dueItems(c, cfg) {
   const now = Date.now();
   const read = async (k) => { try { return await (await c.match(k)).json(); } catch (e) { return []; } };
   const local = await read('items'), shown = (await read('shown')).filter((x) => x.t > now - 2 * MAX_AGE);
-  const fresh = (x) => x.t <= now + 60000 && x.t > now - MAX_AGE && !shown.some((y) => y.t === x.t && y.tag === x.tag);
+  const fresh = (x) => x.t <= now + 2 * 60000 && x.t > now - MAX_AGE && !shown.some((y) => y.t === x.t && y.tag === x.tag);
   const ticked = async (list) => {
     const hit = await Promise.all(list.map((x) => taskKey(x.tag) ? c.match('tick/' + taskKey(x.tag)) : null));
     return list.filter((x, i) => !hit[i]);
@@ -54,7 +54,8 @@ async function dueItems(c, cfg) {
     const res = await fetch(cfg.url + '/pending?id=' + encodeURIComponent(cfg.id));
     const pending = ((await res.json()).items || []).filter(fresh);
     items = await ticked(pending);
-    if (pending.length && !items.length) return null; // alles schon über „Erledigt“ abgehakt
+    // nichts Neues: schon über „Erledigt“ abgehakt oder gerade eben gezeigt
+    if (!items.length && (pending.length || shown.some((x) => now - x.t < 5 * 60000))) return null;
   }
   await c.put('shown', new Response(JSON.stringify(shown.concat(items.map((x) => ({ t: x.t, tag: x.tag }))))));
   return items;

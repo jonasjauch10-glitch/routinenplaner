@@ -289,24 +289,55 @@ test('Erinnerungen reichen 4 Wochen, höchstens 300, die nächsten zuerst', asyn
   const r = await p.evaluate(() => { const a = pushItems(); for (let i = 0; i < 15; i++) st.routines.push({ ...findR('gel'), id: 'x' + i, rep: 'daily' }); const b = pushItems(); return [a[a.length - 1].t > Date.now() + 26 * 864e5, b.length, b.every((x, i) => !i || x.t >= b[i - 1].t)]; });
   assert.deepEqual(r, [true, 300, true]);
 });
-async function worker(items, status) {
-  const src = fs.readFileSync(path.join(ROOT, 'push-worker/worker.js'), 'utf8').replace('export default', 'globalThis.W =');
-  const kv = new Map(); const sent = []; const now = Date.now();
-  const g = { crypto: globalThis.crypto, TextEncoder, URL, Response, btoa, Date, JSON, console, fetch: async (u) => { sent.push(u); if (u.includes('wirft')) throw new Error('netz'); return new Response('', { status: status() }); } };
-  g.globalThis = g; vm.runInNewContext(src, g);
-  const env = { KV: { get: async (k, t) => { const v = kv.get(k); return v == null ? null : t === 'json' ? JSON.parse(v) : v; }, put: async (k, v) => { kv.set(k, v); }, delete: async (k) => { kv.delete(k); } } };
-  for (const [id, ep] of items) kv.set('dev:' + id, JSON.stringify({ sub: { endpoint: ep }, items: [{ t: now - 1000, title: 'A', body: '', tag: 'a' }], outbox: [] }));
-  kv.set('devices', JSON.stringify(items.map((x) => x[0])));
-  return { run: () => g.W.scheduled({}, env), sent, kv };
-}
-test('Push-Dienst: ein defektes Gerät blockiert die anderen nicht', async () => {
-  const w = await worker([['eins', 'https://wirft.example/1'], ['zwei', 'https://gut.example/2']], () => 201);
-  await w.run().catch(() => {}); assert.ok(w.sent.includes('https://gut.example/2'));
+test('Doppelter Push zeigt keine leere Zusatz-Meldung', async () => {
+  const w = await pushInSw({ local: [{ t: Date.now() - 5000, title: 'A', body: '', tag: 'gel-20810' }] });
+  await w.fire(); assert.deepEqual(w.shown, ['A']);
 });
-test('Push-Dienst: bei Störung wird eine Minute später erneut gesendet, aber nur einmal zugestellt', async () => {
-  let s = 503; const w = await worker([['eins', 'https://gut.example/1']], () => s);
-  await w.run(); s = 201; await w.run(); await w.run();
-  assert.equal(w.sent.length, 2); assert.equal(JSON.parse(w.kv.get('dev:eins')).outbox.length, 1);
+test('Gerade fällige Aufgabe wird noch mitgeschickt, solange sie offen ist', async (p) => {
+  const has = () => p.evaluate(() => { const x = findR('hair'); x.time = '11:59'; return pushItems().filter((i) => i.tag === 'hair-' + today).length; });
+  assert.equal(await has(), 1); await p.evaluate(() => setDone(findR('hair'), today, true)); assert.equal(await has(), 0);
+});
+// Push-Dienst mit nachgebautem Speicher und Wecker
+function worker(status = () => 201) {
+  const src = fs.readFileSync(path.join(ROOT, 'push-worker/worker.js'), 'utf8').replace('export default', 'globalThis.W =').replace('export class Device', 'globalThis.Device = class Device');
+  const kv = new Map(), sent = [], objs = new Map(), clock = { add: 0 };
+  class D extends Date { static now() { return Date.now() + clock.add; } }
+  const g = { crypto: globalThis.crypto, TextEncoder, URL, Response, Request, btoa, Date: D, JSON, console, fetch: async (u) => { sent.push(u); const s = status(); if (!s) throw new Error('netz'); return new Response('', { status: s }); } };
+  g.globalThis = g; vm.runInNewContext(src, g);
+  const env = { KV: { get: async (k, t) => { const v = kv.get(k); return v == null ? null : t === 'json' ? JSON.parse(v) : v; }, put: async (k, v) => { kv.set(k, v); }, delete: async (k) => { kv.delete(k); }, list: async ({ prefix }) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }) } };
+  const obj = (id) => { if (!objs.has(id)) { const m = new Map(), o = { alarmAt: null }; o.dev = new g.Device({ storage: { get: async (k) => structuredClone(m.get(k)), put: async (k, v) => { m.set(k, structuredClone(v)); }, deleteAll: async () => m.clear(), setAlarm: async (t) => { o.alarmAt = t; }, deleteAlarm: async () => { o.alarmAt = null; } } }, env); objs.set(id, o); } return objs.get(id); };
+  env.DEVICE = { idFromName: (n) => n, get: (id) => ({ fetch: (u, o) => obj(id).dev.fetch(new Request(u, o)) }) };
+  const id = 'abcdefghijklmnopqrst';
+  const post = async (p, body) => (await g.W.fetch(new Request('https://w.example' + p, { method: 'POST', body: JSON.stringify({ id, ...body }) }), env)).json();
+  return { kv, sent, clock, obj, id, now: () => Date.now() + clock.add, sync: (items, endpoint = 'https://gut.example/1') => post('/schedule', { sub: { endpoint }, items }), test: () => post('/test'),
+    pending: async () => (await (await g.W.fetch(new Request('https://w.example/pending?id=' + id), env)).json()).items.map((x) => x.title), migrate: () => g.W.scheduled({}, env),
+    ring: async (i = id) => { const o = obj(i); if (o.alarmAt == null || o.alarmAt > Date.now() + clock.add) return false; o.alarmAt = null; await o.dev.alarm(); return true; } };
+}
+const item = (t, title = 'A', tag = 'a-1') => ({ t, title, body: '', tag });
+test('Push-Dienst: Wecker steht genau auf dem Termin und verschickt einmal', async () => {
+  const w = worker(), t = w.now() + 60000; await w.sync([item(t), item(t + 9e6, 'B', 'b-1')]);
+  assert.equal(w.obj(w.id).alarmAt, t); assert.equal(await w.ring(), false);
+  w.clock.add = 60100; assert.equal(await w.ring(), true);
+  assert.deepEqual([w.sent.length, await w.pending(), w.obj(w.id).alarmAt], [1, ['A'], t + 9e6]);
+});
+test('Push-Dienst: App genau zur Uhrzeit geöffnet, Erinnerung kommt trotzdem und nur einmal', async () => {
+  const w = worker(), a = item(w.now() - 500); await w.sync([a]); await w.sync([a]); await w.ring();
+  await w.sync([a]); await w.ring(); assert.equal(w.sent.length, 1);
+});
+test('Push-Dienst: bei Störung nach einer Minute erneut, Text nur einmal', async () => {
+  let s = 503; const w = worker(() => s); await w.sync([item(w.now() - 1000)]); await w.ring();
+  assert.equal(await w.ring(), false); w.clock.add = 61000; s = 0; await w.ring(); w.clock.add = 122000; s = 201; await w.ring();
+  assert.deepEqual([w.sent.length, await w.pending(), w.obj(w.id).alarmAt], [3, ['A'], null]);
+});
+test('Push-Dienst: abgemeldetes Handy bekommt nichts mehr', async () => {
+  const w = worker(); await w.sync([item(w.now() - 1000)]); await w.sync([], 'https://none.invalid');
+  assert.deepEqual([await w.ring(), (await w.test()).error], [false, 'unknown device']);
+});
+test('Push-Dienst: Umzug aus dem alten Speicher verliert keine Termine', async () => {
+  const w = worker(), t = w.now() + 5000, rec = JSON.stringify({ sub: { endpoint: 'https://gut.example/1' }, items: [item(t)], outbox: [] });
+  w.kv.set('vapid', '{"x":1}'); w.kv.set('devices', '["x"]'); w.kv.set('dev:' + w.id, rec); await w.migrate();
+  assert.deepEqual([w.obj(w.id).alarmAt, [...w.kv.keys()]], [t, ['vapid']]);
+  await w.sync([item(t + 1000)]); w.kv.set('dev:' + w.id, rec); await w.migrate(); assert.equal(w.obj(w.id).alarmAt, t + 1000);
 });
 
 (async () => {

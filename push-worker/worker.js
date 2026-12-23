@@ -1,5 +1,5 @@
 // Routinen – Push-Dienst für Cloudflare Workers (kostenloser Plan reicht).
-// Benötigt: KV-Bindung mit dem Namen "KV" und einen Cron-Trigger "* * * * *".
+// Benötigt: KV-Bindung "KV" (nur für die Schlüssel) und Durable-Object-Bindung "DEVICE" auf die Klasse Device (SQLite).
 // Schlüssel (VAPID) erzeugt der Dienst beim ersten Aufruf selbst und speichert sie im KV.
 
 const APP_ORIGIN = 'https://jonasjauch10-glitch.github.io';
@@ -11,6 +11,8 @@ const cors = {
   'Access-Control-Allow-Headers': 'Content-Type'
 };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', ...cors } });
+
+const pass = async (res) => json(await res.json(), res.status);
 
 const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const enc = new TextEncoder();
@@ -41,7 +43,74 @@ async function sendPush(env, sub) {
 
 const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(id);
 
-async function index(env) { return (await env.KV.get('devices', 'json')) || []; }
+const device = (env, id) => env.DEVICE.get(env.DEVICE.idFromName(id));
+const ask = (env, id, path, body) => device(env, id).fetch('https://device' + path, { method: 'POST', body: JSON.stringify(body || {}) });
+
+const LATE = 30 * 60 * 1000; // so lange wird eine Erinnerung nach einer Störung noch nachgeholt
+const same = (x) => (y) => y.t === x.t && y.tag === x.tag;
+
+// Ein Objekt je Handy: Termine und Wecker liegen zusammen, Änderungen gelten sofort, der Wecker klingelt pünktlich.
+export class Device {
+  constructor(state, env) { this.store = state.storage; this.env = env; }
+
+  async load() { return (await this.store.get('d')) || { endpoint: '', items: [], sent: [], outbox: [] }; }
+
+  // Speichern und Wecker auf den nächsten Termin stellen
+  async keep(d, notBefore = 0) {
+    await this.store.put('d', d);
+    if (d.items.length) await this.store.setAlarm(Math.max(d.items[0].t, notBefore)); else await this.store.deleteAlarm();
+  }
+
+  async fetch(req) {
+    const path = new URL(req.url).pathname, body = await req.json(), now = Date.now();
+    const d = await this.load();
+    if (path === '/schedule') {
+      if (!body.items.length && body.endpoint.endsWith('.invalid')) { await this.store.deleteAlarm(); await this.store.deleteAll(); return json({ ok: true, count: 0 }); }
+      d.endpoint = body.endpoint;
+      d.sent = d.sent.filter((x) => now - x.t < 2 * LATE);
+      // Die App schickt gerade fällige Termine noch mit; schon verschickte kommen nicht noch einmal
+      d.items = body.items.filter((x) => now - x.t < LATE && !d.sent.some(same(x)));
+      await this.keep(d);
+      return json({ ok: true, count: d.items.length });
+    }
+    if (path === '/adopt') { // Umzug: nur, wenn die App sich hier noch nicht selbst gemeldet hat
+      if (!d.endpoint) { d.endpoint = body.endpoint; d.items = body.items; await this.keep(d); }
+      return json({ ok: true });
+    }
+    if (path === '/pending') {
+      const items = d.outbox;
+      if (items.length) { d.outbox = []; await this.store.put('d', d); }
+      return json({ items });
+    }
+    if (path === '/test') {
+      if (!d.endpoint) return json({ error: 'unknown device' }, 404);
+      d.outbox = d.outbox.concat([{ t: now, title: 'Erinnerungen sind aktiv', body: 'So sehen deine Routinen-Erinnerungen aus.', tag: 'test' }]).slice(-10);
+      await this.store.put('d', d);
+      const res = await sendPush(this.env, { endpoint: d.endpoint });
+      return json({ ok: res.ok, status: res.status });
+    }
+    return json({ error: 'not found' }, 404);
+  }
+
+  async alarm() {
+    const now = Date.now(), d = await this.load();
+    const due = d.items.filter((x) => x.t <= now), fresh = due.filter((x) => now - x.t < LATE);
+    d.items = d.items.filter((x) => x.t > now);
+    d.sent = d.sent.filter((x) => now - x.t < 2 * LATE).concat(fresh.map(({ t, tag }) => ({ t, tag })));
+    d.outbox = d.outbox.filter((x) => !fresh.some(same(x))).concat(fresh).slice(-10);
+    await this.keep(d);
+    if (!fresh.length) return;
+    const status = await sendPush(this.env, { endpoint: d.endpoint }).then((r) => r.status, () => 0);
+    if (status === 404 || status === 410) { await this.store.deleteAlarm(); await this.store.deleteAll(); return; }
+    if (!status || status === 429 || status >= 500) {
+      // Störung beim Push-Dienst: in einer Minute erneut (Stand neu laden, die App kann inzwischen geschrieben haben)
+      const cur = await this.load();
+      cur.sent = cur.sent.filter((x) => !fresh.some(same(x)));
+      cur.items = fresh.concat(cur.items.filter((x) => !fresh.some(same(x))));
+      await this.keep(cur, now + 60000);
+    }
+  }
+}
 
 export default {
   async fetch(req, env) {
@@ -53,36 +122,21 @@ export default {
       if (url.pathname === '/schedule' && req.method === 'POST') {
         const body = await req.json();
         if (!validId(body.id) || !body.sub || typeof body.sub.endpoint !== 'string' || !/^https:\/\//.test(body.sub.endpoint)) return json({ error: 'bad request' }, 400);
-        const items = (Array.isArray(body.items) ? body.items : []).slice(0, 300)
-          .filter((x) => typeof x.t === 'number' && typeof x.title === 'string')
+        const items = (Array.isArray(body.items) ? body.items : [])
+          .filter((x) => x && typeof x.t === 'number' && typeof x.title === 'string')
           .map((x) => ({ t: x.t, title: x.title.slice(0, 80), body: String(x.body || '').slice(0, 160), tag: String(x.tag || '').slice(0, 80) }))
-          .sort((a, b) => a.t - b.t);
-        const old = (await env.KV.get('dev:' + body.id, 'json')) || {};
-        await env.KV.put('dev:' + body.id, JSON.stringify({ sub: { endpoint: body.sub.endpoint }, items, outbox: old.outbox || [], seen: Date.now() }));
-        const ids = await index(env);
-        if (!ids.includes(body.id)) { ids.push(body.id); await env.KV.put('devices', JSON.stringify(ids.slice(-20))); }
-        return json({ ok: true, count: items.length });
+          .sort((a, b) => a.t - b.t).slice(0, 300);
+        return pass(await ask(env, body.id, '/schedule', { endpoint: body.sub.endpoint, items }));
       }
 
       if (url.pathname === '/pending') {
         const id = url.searchParams.get('id');
-        if (!validId(id)) return json({ error: 'bad request' }, 400);
-        const dev = await env.KV.get('dev:' + id, 'json');
-        if (!dev) return json({ items: [] });
-        const out = dev.outbox || [];
-        if (out.length) { dev.outbox = []; await env.KV.put('dev:' + id, JSON.stringify(dev)); }
-        return json({ items: out });
+        return validId(id) ? pass(await ask(env, id, '/pending')) : json({ error: 'bad request' }, 400);
       }
 
       if (url.pathname === '/test' && req.method === 'POST') {
         const body = await req.json();
-        if (!validId(body.id)) return json({ error: 'bad request' }, 400);
-        const dev = await env.KV.get('dev:' + body.id, 'json');
-        if (!dev) return json({ error: 'unknown device' }, 404);
-        dev.outbox = (dev.outbox || []).concat([{ t: Date.now(), title: 'Erinnerungen sind aktiv', body: 'So sehen deine Routinen-Erinnerungen aus.', tag: 'test' }]);
-        await env.KV.put('dev:' + body.id, JSON.stringify(dev));
-        const res = await sendPush(env, dev.sub);
-        return json({ ok: res.ok, status: res.status });
+        return validId(body.id) ? pass(await ask(env, body.id, '/test')) : json({ error: 'bad request' }, 400);
       }
 
       return json({ name: 'routinen-push', ok: true });
@@ -91,26 +145,16 @@ export default {
     }
   },
 
-  // Läuft jede Minute: schickt fällige Erinnerungen
+  // Einmaliger Umzug: übernimmt Termine aus dem alten Speicher (KV) in die Geräte-Objekte. Danach gibt es nichts mehr zu tun.
   async scheduled(event, env) {
-    const now = Date.now();
-    const gone = [];
-    for (const id of await index(env)) {
-      try { // ein Fehler bei einem Gerät darf die anderen nicht aufhalten
-        const dev = await env.KV.get('dev:' + id, 'json');
-        if (!dev || !dev.items || !dev.items.length || dev.items[0].t > now) continue;
-        const due = dev.items.filter((x) => x.t <= now);
-        const fresh = due.filter((x) => now - x.t < 30 * 60 * 1000); // ältere als 30 Min. verfallen
-        const known = (dev.outbox || []).filter((x) => !fresh.some((y) => y.tag === x.tag && y.t === x.t));
-        const next = { ...dev, items: dev.items.filter((x) => x.t > now), outbox: known.concat(fresh).slice(-10) };
-        await env.KV.put('dev:' + id, JSON.stringify(next));
-        if (!fresh.length) continue;
-        const status = await sendPush(env, dev.sub).then((r) => r.status, () => 0);
-        if (status === 404 || status === 410) { await env.KV.delete('dev:' + id); gone.push(id); }
-        // Störung beim Push-Dienst: wieder einreihen, der nächste Lauf versucht es erneut
-        else if (!status || status === 429 || status >= 500) await env.KV.put('dev:' + id, JSON.stringify({ ...next, items: fresh.concat(next.items) }));
-      } catch (e) { console.error('Gerät übersprungen:', String(e && e.message || e)); }
+    for (const { name } of (await env.KV.list({ prefix: 'dev:' })).keys) {
+      const old = await env.KV.get(name, 'json');
+      if (old && old.sub && old.items) {
+        const res = await ask(env, name.slice(4), '/adopt', { endpoint: old.sub.endpoint, items: old.items });
+        if (!res.ok) continue; // nächster Lauf versucht es erneut
+      }
+      await env.KV.delete(name);
     }
-    if (gone.length) await env.KV.put('devices', JSON.stringify((await index(env)).filter((x) => !gone.includes(x))));
+    if (await env.KV.get('devices')) await env.KV.delete('devices');
   }
 };
