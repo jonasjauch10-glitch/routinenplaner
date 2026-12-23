@@ -64,6 +64,36 @@ test('Rückgängig macht nur das Verschieben rückgängig, keine späteren Häkc
   assert.equal(await p.evaluate(() => taskOf(findR('trash'), today + 1).isDone), true);
 });
 
+// ---------- Offen von gestern ----------
+// Gestern (Di 22.12.) offen: „Fenster putzen“ (Di), alle 2 Tage „Gießen“; „Zähne“ täglich steht heute sowieso an
+const missed = (p) => p.evaluate(() => {
+  const mk = (id, name, o) => st.routines.push({ ...findR('trash'), id, name, start: today - 1, skips: {}, extra: {}, ...o });
+  mk('fen', 'Fenster putzen', { wd: days7(1) }); mk('gie', 'Gießen', { rep: 'days', n: 2 }); mk('zae', 'Zähne', { rep: 'daily' });
+  setDone(findR('hair'), today - 2, true); goTo(today); render();
+});
+const names = (p) => p.locator('.missed .nm').allInnerTexts();
+test('Offen von gestern: zeigt Verpasstes, aber nichts, was heute ohnehin ansteht', async (p) => {
+  await missed(p); assert.deepEqual(await names(p), ['Fenster putzen', 'Gießen']);
+  await p.evaluate(() => { goTo(today - 1); render(); }); assert.deepEqual(await names(p), []);
+});
+test('Offen von gestern: bei frischer Installation leer', async (p) => {
+  await p.evaluate(() => { findR('trash').wd = days7(1); render(); }); assert.deepEqual(await names(p), []);
+});
+test('Offen von gestern: abhaken gilt für gestern und lässt sich zurücknehmen', async (p) => {
+  await missed(p); await click(p, 'missDone', '[data-id="fen"]');
+  assert.deepEqual([await names(p), await p.evaluate(() => taskOf(findR('fen'), today - 1).isDone)], [['Gießen'], true]);
+  await click(p, 'undo'); assert.equal((await names(p)).length, 2);
+});
+test('Offen von gestern: auf heute holen und verwerfen', async (p) => {
+  await missed(p); await click(p, 'missMove', '[data-id="fen"]');
+  assert.equal(await p.locator('.card[data-swipe="fen"]').count(), 1);
+  await click(p, 'missMove', '[data-id="gie"]'); assert.match(await p.locator('#sheet').innerText(), /auf heute verschieben/);
+  await click(p, 'pp', '[data-v="1"]');
+  assert.deepEqual(await p.evaluate(() => [0, 1, 2].map((k) => occurs(findR('gie'), today + k))), [true, false, true]);
+  await click(p, 'undo'); await click(p, 'skipOne', '[data-id="gie"]');
+  assert.deepEqual([await names(p), await p.evaluate(() => occurs(findR('gie'), today + 1))], [[], true]);
+});
+
 // ---------- Formular ----------
 test('Fehlender Name: Hinweis ist sichtbar, auch wenn man unten steht', async (p) => {
   await click(p, 'add'); for (let i = 0; i < 4; i++) await click(p, 'subadd');
