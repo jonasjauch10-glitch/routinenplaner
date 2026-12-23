@@ -314,7 +314,7 @@ ${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
 </main>${navHtml()}`;
 }
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const SVG = (p, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const MI = {
   design: SVG('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.3-1.7-.4-1.2.4-2.3 1.7-2.3H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15.5" cy="7.5" r="1"/>'),
@@ -394,7 +394,7 @@ ${helpRow('♻', 'Wiederherstellen', 'In „Routine bearbeiten“ unter „Ausge
       : u === 'off' ? '<span class="badge">Offline, kein Check möglich</span>' : '<span class="badge">Suche nach Updates …</span>';
     body = `<section class="panel pad about"><img src="icons/icon-192.png" alt="" width="64" height="64"><b class="aname">RoutinenPlaner</b><small class="mut">Version v${APP_VERSION}</small>${badge}</section>
 <div class="sec">Datenschutz</div><section class="panel pad"><div class="hrow"><span class="hic">🔒</span><span><b>Lokal & Offline-First</b><small>Routinen und Fortschritt bleiben nur auf diesem Handy. Für Erinnerungen gehen nur Name und Uhrzeit der nächsten Termine an deinen eigenen Push-Dienst.</small></span></div></section>
-<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>Knopf „Erledigt“ direkt in der Benachrichtigung</li><li>Erinnerungen reichen 4 Wochen im Voraus</li><li>Monatliche Erinnerung ans Backup</li><li>„Offen von gestern“: verpasste Aufgaben abhaken, nachholen oder verwerfen</li><li>Zurück-Taste des Handys funktioniert in der App</li><li>Verschieben: keine verlorenen Aufgaben, Haarmaske wandert mit</li><li>Zuverlässigere Erinnerungen, auch bei schlechtem Netz</li><li>Schneller Start bei langsamer Verbindung</li><li>Backup und Daten besser abgesichert</li></ul></section>`;
+<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>Erinnerungen kommen pünktlich, auch wenn die App gerade offen ist</li><li>Knopf „Erledigt“ direkt in der Benachrichtigung</li><li>Erinnerungen reichen 4 Wochen im Voraus</li><li>Monatliche Erinnerung ans Backup</li><li>„Offen von gestern“: verpasste Aufgaben abhaken, nachholen oder verwerfen</li><li>Zurück-Taste des Handys funktioniert in der App</li><li>Verschieben: keine verlorenen Aufgaben, Haarmaske wandert mit</li><li>Zuverlässigere Erinnerungen, auch bei schlechtem Netz</li><li>Schneller Start bei langsamer Verbindung</li><li>Backup und Daten besser abgesichert</li></ul></section>`;
     if (!ui.upd) checkUpdate();
   }
   app.innerHTML = `<header class="head"><div><button class="backlink" data-a="backSub">${MI.back}Mehr</button><h1>${sub[1]}</h1></div></header>
@@ -839,7 +839,8 @@ document.addEventListener('pointercancel', () => { if (sw && sw.card) { sw.card.
 function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
 const u8 = (b64) => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
 function pushItems() {
-  const items = [], now = Date.now();
+  // Gerade Fälliges 2 Minuten lang mitschicken: sonst ginge es verloren, wenn die App genau zur Uhrzeit geöffnet wird
+  const items = [], now = Date.now() - 2 * 60000;
   for (let n = today; n < today + 28; n++) {
     st.routines.forEach((r) => {
       if (!r.rem || !r.time || !occurs(r, n)) return;
