@@ -229,6 +229,18 @@ function missedHtml() {
 <button class="x" data-a="skipOne" data-id="${t.r.id}" data-n="${y}" aria-label="${esc(t.r.name)} verwerfen">${I.x}</button></div>`).join('') + '</div>' : '';
 }
 
+// ---------- Backup-Erinnerung: nach 30 Tagen ohne Backup (beim ersten Mal nach einer Woche), „Später“ = 7 Tage Ruhe ----------
+function backupDue() {
+  if (st.backupLater > today) return false;
+  if (Number.isInteger(st.backupAt)) return today - st.backupAt >= 30;
+  const first = Math.min(...Object.keys(st.done).map(Number));
+  return today - first >= 7;
+}
+const backupText = () => Number.isInteger(st.backupAt) ? 'Letztes Backup: ' + (st.backupAt === today ? 'heute' : dayNum(st.backupAt) + '. ' + monName(st.backupAt) + ' ' + dateOf(st.backupAt).getUTCFullYear()) : 'Noch kein Backup gespeichert';
+const backupHtml = () => backupDue() ? `<section class="bkup"><div class="bktx"><span class="mic">${MI.backup}</span><span><b>Zeit für ein Backup</b><small>${backupText()}</small></span></div>
+<div class="btnrow"><button class="btn" data-a="backupLater">Später</button><button class="btn primary" data-a="exportData">Jetzt sichern</button></div></section>` : '';
+function backupDone() { st.backupAt = today; delete st.backupLater; save(); render(true); }
+
 function renderToday() {
   const n = ui.sel;
   const all = tasksFor(n);
@@ -259,7 +271,7 @@ function renderToday() {
 <button class="arrow" data-a="nextWeek" aria-label="Nächste Woche">${I.right(18)}</button></div>
 <div class="strip" id="strip">${strip}</div>
 <div class="progress"><div class="bar"><div style="width:${pct}%"></div></div><span>${all.length ? done.length + '/' + all.length : '–'}</span></div>
-<main class="content" id="content">${all.length ? '' : '<div class="empty">Nichts geplant. Freier Tag.</div>'}${rel === 0 ? missedHtml() : ''}${sections}${doneHtml}</main>
+<main class="content" id="content">${all.length ? '' : '<div class="empty">Nichts geplant. Freier Tag.</div>'}${rel === 0 ? backupHtml() + missedHtml() : ''}${sections}${doneHtml}</main>
 ${drawer}${navHtml()}`;
 }
 
@@ -302,7 +314,7 @@ ${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
 </main>${navHtml()}`;
 }
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const SVG = (p, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const MI = {
   design: SVG('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.3-1.7-.4-1.2.4-2.3 1.7-2.3H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15.5" cy="7.5" r="1"/>'),
@@ -357,8 +369,8 @@ ${MORE.map((x) => `<button class="mrow" data-a="openSub" data-v="${x[0]}"><span 
 <div class="hint">Bereits abgehakte oder ausgelassene Termine erinnern nicht. Öffne die App mindestens alle 2 Wochen einmal, damit die Termine aktuell bleiben.</div>`;
     }
   } else if (ui.sub === 'backup') {
-    body = `<section class="panel pad"><button class="btn primary" data-a="exportData">Backup speichern / exportieren</button><button class="btn" data-a="importData">Backup laden / importieren</button></section>
-<div class="hint">Alle Routinen, Häkchen und Einstellungen liegen dauerhaft im Speicher dieses Handys. Das Backup ist eine Datei, mit der du alles nach einem Browser-Reset oder auf einem neuen Handy wiederherstellst. Beim Laden wird der aktuelle Stand ersetzt.</div>`;
+    body = `<section class="panel pad"><button class="btn primary" data-a="exportData">Backup speichern / exportieren</button><button class="btn" data-a="importData">Backup laden / importieren</button><small class="mut">${backupText()}</small></section>
+<div class="hint">Alle Routinen, Häkchen und Einstellungen liegen dauerhaft im Speicher dieses Handys. Das Backup ist eine Datei, mit der du alles nach einem Browser-Reset oder auf einem neuen Handy wiederherstellst. Beim Laden wird der aktuelle Stand ersetzt. Etwa einmal im Monat erinnert dich „Heute“ ans Sichern.</div>`;
   } else if (ui.sub === 'help') {
     body = `<div class="sec">Wischgesten am Tag</div><section class="panel pad">
 ${helpRow('👉', 'Nach rechts wischen', 'Aufgabe als erledigt abhaken, sie wandert nach unten')}
@@ -382,7 +394,7 @@ ${helpRow('♻', 'Wiederherstellen', 'In „Routine bearbeiten“ unter „Ausge
       : u === 'off' ? '<span class="badge">Offline, kein Check möglich</span>' : '<span class="badge">Suche nach Updates …</span>';
     body = `<section class="panel pad about"><img src="icons/icon-192.png" alt="" width="64" height="64"><b class="aname">RoutinenPlaner</b><small class="mut">Version v${APP_VERSION}</small>${badge}</section>
 <div class="sec">Datenschutz</div><section class="panel pad"><div class="hrow"><span class="hic">🔒</span><span><b>Lokal & Offline-First</b><small>Routinen und Fortschritt bleiben nur auf diesem Handy. Für Erinnerungen gehen nur Name und Uhrzeit der nächsten Termine an deinen eigenen Push-Dienst.</small></span></div></section>
-<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>„Offen von gestern“: verpasste Aufgaben abhaken, nachholen oder verwerfen</li><li>Zurück-Taste des Handys funktioniert in der App</li><li>Verschieben: keine verlorenen Aufgaben, Haarmaske wandert mit</li><li>Zuverlässigere Erinnerungen, auch bei schlechtem Netz</li><li>Schneller Start bei langsamer Verbindung</li><li>Backup und Daten besser abgesichert</li></ul></section>`;
+<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>Monatliche Erinnerung ans Backup</li><li>„Offen von gestern“: verpasste Aufgaben abhaken, nachholen oder verwerfen</li><li>Zurück-Taste des Handys funktioniert in der App</li><li>Verschieben: keine verlorenen Aufgaben, Haarmaske wandert mit</li><li>Zuverlässigere Erinnerungen, auch bei schlechtem Netz</li><li>Schneller Start bei langsamer Verbindung</li><li>Backup und Daten besser abgesichert</li></ul></section>`;
     if (!ui.upd) checkUpdate();
   }
   app.innerHTML = `<header class="head"><div><button class="backlink" data-a="backSub">${MI.back}Mehr</button><h1>${sub[1]}</h1></div></header>
@@ -641,16 +653,18 @@ const actions = {
     const blob = new Blob([JSON.stringify(Object.assign({}, st, { push: undefined, pushId: undefined, pushUrl: undefined }), null, 1)], { type: 'application/json' });
     const file = typeof File === 'function' ? new File([blob], name, { type: 'application/json' }) : null;
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: 'Routinen-Backup' }).catch(() => {});
+      navigator.share({ files: [file], title: 'Routinen-Backup' }).then(backupDone).catch(() => {});
     } else {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = name;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      backupDone();
       toast('Backup gespeichert (Downloads)');
     }
     return 'done';
   },
+  backupLater: () => { st.backupLater = today + 7; save(); toast('Ich erinnere dich in einer Woche wieder'); return 'keep'; },
   importData: () => {
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'application/json,.json';
@@ -675,6 +689,7 @@ const actions = {
     if (!data) return;
     // Die Push-Anmeldung gehört zu diesem Handy und kommt nie aus einem Backup
     ['push', 'pushId', 'pushUrl'].forEach((k) => { if (k in st) data[k] = st[k]; else delete data[k]; });
+    data.backupAt = today; delete data.backupLater; // die geladene Datei ist das aktuelle Backup
     st = data; save();
     if (st.push) writePushConfig().catch(() => {});
     toast('Backup geladen');

@@ -242,3 +242,9 @@ html[data-theme="dark"] { --panel: #161A1D; }
 .title .nm, .rcard .main, .stx .nm, .ctx .nm, .doneRow .nm, .offrow span, .sub { min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
 .missed { background: var(--card); border-radius: 16px; padding: 0 2px 0 4px; }
 .missed .cprev:first-child { border-top: 0; }
+.bkup { flex: none; background: var(--card); border-radius: 16px; padding: 12px; margin-top: 8px; display: flex; flex-direction: column; gap: 10px; }
+.bktx { display: flex; align-items: center; gap: 12px; }
+.bktx b { display: block; font-size: 15px; font-weight: 600; }
+.bktx small { font-size: 13px; color: var(--muted); }
+.bkup .btn { min-height: 44px; }
+.bkup .btn.primary { background: var(--accent); }
