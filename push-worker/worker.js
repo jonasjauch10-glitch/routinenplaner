@@ -94,22 +94,23 @@ export default {
   // Läuft jede Minute: schickt fällige Erinnerungen
   async scheduled(event, env) {
     const now = Date.now();
-    const ids = await index(env);
-    for (const id of ids) {
-      const dev = await env.KV.get('dev:' + id, 'json');
-      if (!dev || !dev.items || !dev.items.length || dev.items[0].t > now) continue;
-      const due = dev.items.filter((x) => x.t <= now);
-      dev.items = dev.items.filter((x) => x.t > now);
-      const fresh = due.filter((x) => now - x.t < 30 * 60 * 1000); // ältere als 30 Min. verfallen
-      dev.outbox = (dev.outbox || []).concat(fresh).slice(-10);
-      await env.KV.put('dev:' + id, JSON.stringify(dev));
-      if (fresh.length) {
-        const res = await sendPush(env, dev.sub);
-        if (res.status === 404 || res.status === 410) {
-          await env.KV.delete('dev:' + id);
-          await env.KV.put('devices', JSON.stringify(ids.filter((x) => x !== id)));
-        }
-      }
+    const gone = [];
+    for (const id of await index(env)) {
+      try { // ein Fehler bei einem Gerät darf die anderen nicht aufhalten
+        const dev = await env.KV.get('dev:' + id, 'json');
+        if (!dev || !dev.items || !dev.items.length || dev.items[0].t > now) continue;
+        const due = dev.items.filter((x) => x.t <= now);
+        const fresh = due.filter((x) => now - x.t < 30 * 60 * 1000); // ältere als 30 Min. verfallen
+        const known = (dev.outbox || []).filter((x) => !fresh.some((y) => y.tag === x.tag && y.t === x.t));
+        const next = { ...dev, items: dev.items.filter((x) => x.t > now), outbox: known.concat(fresh).slice(-10) };
+        await env.KV.put('dev:' + id, JSON.stringify(next));
+        if (!fresh.length) continue;
+        const status = await sendPush(env, dev.sub).then((r) => r.status, () => 0);
+        if (status === 404 || status === 410) { await env.KV.delete('dev:' + id); gone.push(id); }
+        // Störung beim Push-Dienst: wieder einreihen, der nächste Lauf versucht es erneut
+        else if (!status || status === 429 || status >= 500) await env.KV.put('dev:' + id, JSON.stringify({ ...next, items: fresh.concat(next.items) }));
+      } catch (e) { console.error('Gerät übersprungen:', String(e && e.message || e)); }
     }
+    if (gone.length) await env.KV.put('devices', JSON.stringify((await index(env)).filter((x) => !gone.includes(x))));
   }
 };
