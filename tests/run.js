@@ -94,6 +94,25 @@ test('Offen von gestern: auf heute holen und verwerfen', async (p) => {
   assert.deepEqual([await names(p), await p.evaluate(() => occurs(findR('gie'), today + 1))], [[], true]);
 });
 
+// ---------- Backup-Erinnerung ----------
+const bk = (p, js) => p.evaluate((js) => { eval(js); render(); return document.querySelectorAll('.bkup').length; }, js);
+test('Backup-Erinnerung kommt nach einer Woche, danach alle 30 Tage', async (p) => {
+  assert.equal(await bk(p, ''), 0);
+  assert.equal(await bk(p, 'st.done={[today-6]:{gel:true}}'), 0);
+  assert.equal(await bk(p, 'st.done={[today-7]:{gel:true}}'), 1);
+  assert.equal(await bk(p, 'st.backupAt=today-29'), 0);
+  assert.equal(await bk(p, 'st.backupAt=today-30'), 1);
+  assert.equal(await bk(p, 'goTo(today+1)'), 0);
+});
+test('Backup-Erinnerung: „Später“ gibt eine Woche Ruhe, Sichern erledigt sie', async (p) => {
+  await bk(p, 'st.backupAt=today-40'); await click(p, 'backupLater');
+  assert.equal(await p.locator('.bkup').count(), 0);
+  assert.equal(await bk(p, 'today+=6;goTo(today)'), 0); assert.equal(await bk(p, 'today+=1;goTo(today)'), 1);
+  const [d] = await Promise.all([p.waitForEvent('download'), click(p, 'exportData')]);
+  const data = JSON.parse(fs.readFileSync(await d.path(), 'utf8'));
+  assert.equal(data.routines.length, 4); assert.equal(await p.locator('.bkup').count(), 0);
+});
+
 // ---------- Formular ----------
 test('Fehlender Name: Hinweis ist sichtbar, auch wenn man unten steht', async (p) => {
   await click(p, 'add'); for (let i = 0; i < 4; i++) await click(p, 'subadd');
