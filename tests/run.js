@@ -1,0 +1,259 @@
+// Automatische Prüfung der App. Start: node tests/run.js  (braucht Playwright mit Chromium)
+'use strict';
+const http = require('http'), fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
+const { chromium } = require('playwright');
+const ROOT = path.join(__dirname, '..');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
+const only = process.argv[2];
+const mode = { status: 200, hang: false, drop: false };
+const server = http.createServer((q, s) => {
+  if (mode.drop) { q.socket.destroy(); return; }
+  if (mode.hang) return; // Server antwortet nie (schlechtes Netz)
+  if (mode.status !== 200) { s.writeHead(mode.status); s.end('kaputt'); return; }
+  const p = decodeURIComponent(q.url.split('?')[0]);
+  const f = path.join(ROOT, p.endsWith('/') ? p + 'index.html' : p);
+  fs.readFile(f, (e, d) => { s.writeHead(e ? 404 : 200, { 'Content-Type': TYPES[path.extname(f)] || 'text/plain' }); s.end(e ? '' : d); });
+});
+const tests = [];
+const test = (name, fn, opt) => tests.push({ name, fn, opt: opt || {} });
+const NOW = new Date('2026-12-23T12:00:00+01:00'); // Mittwoch
+const click = (p, a, extra = '') => p.locator(`[data-a="${a}"]${extra}`).first().click();
+
+// ---------- Rhythmen ----------
+test('Zwei-Tages-Takt läuft über Wochen- und Jahreswechsel und Zeitumstellung', async (p) => {
+  const bad = await p.evaluate(() => {
+    const g = findR('gel'); g.start = fromIso('2026-12-21'); const out = [];
+    for (let i = 0; i < 400; i++) if (occurs(g, g.start + i) !== (i % 2 === 0)) out.push(i);
+    return out;
+  });
+  assert.deepEqual(bad, []);
+});
+test('Alle 2 Wochen und Kalenderwoche 53', async (p) => {
+  assert.deepEqual(await p.evaluate(() => {
+    const r = { start: fromIso('2026-12-23'), rep: 'weeks', n: 2, wd: days7(2), subs: [] };
+    return [0, 7, 14, 21, 28].map((k) => occurs(r, r.start + k)).concat([kw(fromIso('2026-12-31')), kw(fromIso('2027-01-04'))]);
+  }), [true, false, true, false, true, 53, 1]);
+});
+test('Startdatum in der Zukunft bleibt nach Neustart erhalten', async (p) => {
+  const want = await p.evaluate(() => { findR('gel').start = todayN() + 5; save(); return todayN() + 5; });
+  await p.reload();
+  assert.equal(await p.evaluate(() => findR('gel').start), want);
+});
+test('Neues Startdatum gilt auch nach einem Rhythmus-Neustart', async (p) => {
+  const r = await p.evaluate(() => { const g = findR('gel'); g.start = today - 2; postpone(g, today, true); return today; });
+  await p.evaluate(() => { actions.edit({ dataset: { id: 'gel' } }); ui.draft.start = today; actions.save(); });
+  assert.deepEqual(await p.evaluate((t) => [t, t + 1, t + 2].map((n) => occurs(findR('gel'), n)), r), [true, false, true]);
+});
+
+// ---------- Verschieben ----------
+test('Verschieben auf einen Tag, der selbst verschoben wurde, verliert die Aufgabe nicht', async (p) => {
+  assert.equal(await p.evaluate(() => { const r = { ...findR('gel'), id: 'x', rep: 'daily', start: today - 3 }; st.routines.push(r); postpone(r, today + 1, false); postpone(r, today, false); return occurs(r, today + 1); }), true);
+});
+test('Haarmaske bleibt beim Verschieben von Samstag auf Sonntag dabei', async (p) => {
+  assert.deepEqual(await p.evaluate(() => { const r = findR('hair'); const sa = today + 3; postpone(r, sa, false); return subsFor(r, sa + 1).map((s) => s.label); }), ['Shampoo', 'Spülung', 'Haarmaske']);
+});
+test('Verschobener einmaliger Termin lässt sich umdatieren, ohne doppelt zu erscheinen', async (p) => {
+  assert.deepEqual(await p.evaluate(() => {
+    const r = { ...findR('gel'), id: 'x', rep: 'once', start: today }; st.routines.push(r); postpone(r, today, false);
+    actions.edit({ dataset: { id: 'x' } }); ui.draft.start = today + 5; actions.save();
+    return [0, 1, 2, 3, 4, 5, 6].filter((k) => occurs(findR('x'), today + k));
+  }), [5]);
+});
+test('Rückgängig macht nur das Verschieben rückgängig, keine späteren Häkchen', async (p) => {
+  await p.evaluate(() => { postpone(findR('hair'), today, false); setDone(findR('trash'), today + 1, true); actions.undo(); });
+  assert.equal(await p.evaluate(() => taskOf(findR('trash'), today + 1).isDone), true);
+});
+
+// ---------- Formular ----------
+test('Fehlender Name: Hinweis ist sichtbar, auch wenn man unten steht', async (p) => {
+  await click(p, 'add'); for (let i = 0; i < 4; i++) await click(p, 'subadd');
+  await p.evaluate(() => { const c = document.getElementById('content'); c.scrollTop = c.scrollHeight; });
+  await click(p, 'save'); await p.waitForTimeout(400);
+  const b = await p.locator('.err').boundingBox();
+  assert.ok(b && b.y > 0 && b.y < 700, 'Hinweis bei y=' + (b && b.y));
+});
+test('„Nächste Termine“ zeigt keine vergangenen Tage', async (p) => {
+  await click(p, 'goList'); await click(p, 'edit', '[data-id="hair"]');
+  assert.match(await p.locator('#preview').innerText(), /^Mi 23\.12\., Sa 26\.12\./);
+});
+test('+ im Kalender übernimmt den gewählten Tag', async (p) => {
+  await click(p, 'goCal'); await p.locator('.cday[aria-label^="Mittwoch 30. Dez"]').click(); await click(p, 'add');
+  assert.equal(await p.locator('[data-f=start]').inputValue(), '2026-12-30');
+});
+test('Teil-Schritt erscheint, wenn sein einziger Tag aus der Routine entfernt wird', async (p) => {
+  assert.equal(await p.evaluate(() => { actions.edit({ dataset: { id: 'hair' } }); ui.draft.wd = days7(0, 2); actions.save(); return subsFor(findR('hair'), today).length; }), 3);
+});
+test('Hervorgehobener Teil-Schritt wird mit seinem eigenen Namen angezeigt', async (p) => {
+  await p.evaluate(() => { findR('gel').start = today; findR('gel').subs = [{ id: 'a', label: 'Peeling', only: days7(), hl: true }]; save(); });
+  await click(p, 'goCal');
+  const t = await p.locator('.calday').innerText();
+  assert.ok(t.includes('Peeling') && !t.includes('Haarmaske'), t);
+});
+
+// ---------- Bedienung ----------
+test('Zurück-Taste: Formular → Liste → Heute, statt die App zu schließen', async (p) => {
+  await click(p, 'goList'); await click(p, 'edit', '[data-id="hair"]');
+  await p.goBack().catch(() => {}); await p.waitForTimeout(150);
+  assert.equal(await p.evaluate(() => ui.view), 'list');
+  await p.goBack().catch(() => {}); await p.waitForTimeout(150);
+  assert.equal(await p.evaluate(() => ui.view), 'today');
+});
+test('Zurück-Taste schließt zuerst die Löschabfrage; App-Knöpfe hinterlassen keine toten Schritte', async (p) => {
+  await click(p, 'goList'); await click(p, 'edit', '[data-id="hair"]'); await click(p, 'askDel');
+  await p.goBack().catch(() => {}); await p.waitForTimeout(150);
+  assert.deepEqual(await p.evaluate(() => [ui.view, document.getElementById('sheet').hidden]), ['form', true]);
+  await click(p, 'cancel'); await click(p, 'goToday'); await p.waitForTimeout(200);
+  assert.equal(await p.evaluate(() => (history.state && history.state.d) || 0), 0);
+});
+test('Wischen rechts hakt ab, links verschiebt', async (p) => {
+  const swipe = async (dx) => { const b = await p.locator('.card .title').first().boundingBox(); const x = b.x + b.width / 2, y = b.y + 20; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx / 2, y, { steps: 4 }); await p.mouse.move(x + dx, y, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(500); };
+  await swipe(170); assert.equal(await p.evaluate(() => taskOf(findR('hair'), today).isDone), true);
+  await p.evaluate(() => { setDone(findR('hair'), today, false); render(); });
+  await swipe(-170); assert.deepEqual(await p.evaluate(() => [occurs(findR('hair'), today), occurs(findR('hair'), today + 1)]), [false, true]);
+});
+test('Zwei offene Fenster überschreiben sich nicht gegenseitig', async (p, ctx) => {
+  const q = await ctx.newPage(); await q.goto(p.url());
+  await q.evaluate(() => { setDone(findR('hair'), today, true); }); await p.waitForTimeout(200);
+  await p.evaluate(() => { setDone(findR('trash'), today + 1, true); });
+  assert.equal(await p.evaluate(() => { const s = JSON.parse(localStorage.getItem(KEY)); return !!s.done[today]['hair:s1']; }), true);
+});
+test('Alle Ansichten öffnen ohne Fehler, nichts ragt seitlich heraus', async (p) => {
+  await p.evaluate(() => { findR('wash').name = 'Donaudampfschifffahrtsgesellschaftskapitänsmütze waschen und bügeln'; findR('wash').wd = days7(0, 1, 2, 3, 4, 5, 6); findR('wash').imp = true; st.soonOpen = true; save(); });
+  for (const s of ['actions.goToday()', 'actions.goCal()', 'actions.goList()', 'actions.add()', 'actions.goMore()', ...['design', 'soon', 'push', 'backup', 'help', 'about'].map((x) => `actions.goMore();ui.sub='${x}'`)]) {
+    const w = await p.evaluate((s) => { eval(s); render(); return [...document.querySelectorAll('#app *')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && b.right > innerWidth + 1; }).map((e) => e.className).slice(0, 3); }, s);
+    assert.deepEqual(w, [], s);
+  }
+});
+
+// ---------- Daten ----------
+test('Unvollständiges oder kaputtes Backup macht die App nicht unbrauchbar', async (p) => {
+  await p.evaluate(() => { pendingImport = JSON.parse('{"routines":[{"id":"\\"><img src=x>","name":"Test"},null],"done":null}'); actions.doImport(); });
+  await p.reload();
+  assert.ok(await p.locator('.nav').count());
+  assert.equal(await p.locator('#app img').count(), 0);
+});
+test('Beschädigter Speicher: Original wird aufgehoben statt überschrieben', async (p) => {
+  await p.evaluate(() => localStorage.setItem('routinenplaner.v1', '{"routines":[{"name":"Alt"'));
+  await p.reload();
+  assert.ok(await p.evaluate(() => Object.keys(localStorage).some((k) => (localStorage.getItem(k) || '').includes('"Alt"'))));
+});
+test('Backup laden behält die Push-Anmeldung dieses Handys; Backup enthält sie nicht', async (p) => {
+  await p.evaluate(() => { st.push = false; const b = JSON.parse(JSON.stringify(st)); b.push = true; b.pushId = 'fremd'; b.pushUrl = 'https://boese.example'; pendingImport = b; actions.doImport(); });
+  assert.deepEqual(await p.evaluate(() => [!!st.push, st.pushId || null, st.pushUrl || null]), [false, null, null]);
+});
+test('Bestehende Daten bleiben beim Update unverändert', async (p) => {
+  const old = await p.evaluate(() => { const s = seed(); s.routines[0].skips = { 20810: true }; s.routines[0].extra = { 20811: true }; s.routines[3].anchors = [20812]; s.routines[1].off = { 20815: true }; s.routines[1].imp = true; s.routines[2].pre = 30; s.done = { 20810: { gel: true, 'hair:s1': false } }; s.push = true; s.pushId = 'abcdefghijklmnopqrst'; s.pushUrl = 'https://x.workers.dev'; s.soonOpen = true; localStorage.setItem('routinenplaner.v1', JSON.stringify(s)); return s; });
+  await p.reload();
+  assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.getItem('routinenplaner.v1'))), old);
+});
+
+// ---------- Offline ----------
+const swReady = (p) => p.evaluate(async () => { await navigator.serviceWorker.ready; }).then(() => p.waitForTimeout(500));
+test('Offline startet die App', async (p) => {
+  await swReady(p); await p.reload(); mode.status = 503;
+  await p.reload(); assert.ok(await p.locator('.nav').count(), 'nach Serverfehler');
+  mode.drop = true; await p.reload(); assert.ok(await p.locator('.nav').count(), 'ohne Netz');
+}, { sw: true });
+test('Sehr langsames Netz: App startet trotzdem in wenigen Sekunden', async (p) => {
+  await swReady(p); await p.reload(); mode.hang = true;
+  await p.reload({ timeout: 12000, waitUntil: 'domcontentloaded' }); assert.ok(await p.locator('.nav').count());
+}, { sw: true });
+test('Offline meldet der Update-Check nicht fälschlich „aktuell“', async (p, ctx) => {
+  await swReady(p); await p.reload();
+  const chk = async () => { await p.evaluate(() => { actions.goMore(); ui.sub = 'about'; ui.upd = null; render(); }); await p.waitForTimeout(400); return p.evaluate(() => ui.upd); };
+  assert.equal(await chk(), 'ok'); mode.drop = true; assert.equal(await chk(), 'off');
+}, { sw: true });
+
+// ---------- Push ----------
+test('Abhaken und App sofort schließen: Erinnerung wird trotzdem abgemeldet', async (p) => {
+  const r = await p.evaluate(async () => {
+    const calls = []; window.fetch = async (u, o) => { calls.push(JSON.parse(o.body)); return new Response('{"ok":true}'); };
+    Object.defineProperty(navigator, 'serviceWorker', { value: { ready: Promise.resolve({ pushManager: { getSubscription: async () => ({ endpoint: 'https://p.example/1' }) } }) } });
+    st.push = true; st.pushUrl = 'https://x.example'; st.pushId = 'abcdefghijklmnopqrst';
+    setDone(findR('gel'), findR('gel').start + 2 * Math.ceil((today - findR('gel').start) / 2), true);
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 300)); return calls.length;
+  });
+  assert.equal(r, 1);
+});
+test('Verlorene Push-Anmeldung wird automatisch erneuert', async (p) => {
+  const r = await p.evaluate(async () => {
+    let subs = 0; const calls = [];
+    window.fetch = async (u) => { calls.push(u); return new Response(u.endsWith('/vapid') ? '{"key":"QUJD"}' : '{"ok":true}'); };
+    Object.defineProperty(Notification, 'permission', { value: 'granted', configurable: true });
+    Object.defineProperty(navigator, 'serviceWorker', { value: { ready: Promise.resolve({ pushManager: { getSubscription: async () => null, subscribe: async () => { subs++; return { endpoint: 'https://p.example/2' }; } } }) } });
+    st.push = true; st.pushUrl = 'https://x.example'; st.pushId = 'abcdefghijklmnopqrst'; await syncPush();
+    return [subs, calls.some((u) => u.endsWith('/schedule'))];
+  });
+  assert.deepEqual(r, [1, true]);
+});
+test('Ausschalten ohne Netz meldet das Handy trotzdem ab', async (p) => {
+  assert.equal(await p.evaluate(async () => {
+    let un = 0; window.fetch = async () => { throw new Error('offline'); };
+    Object.defineProperty(navigator, 'serviceWorker', { value: { ready: Promise.resolve({ pushManager: { getSubscription: async () => ({ endpoint: 'https://p.example/1', unsubscribe: async () => { un++; } }) } }) } });
+    st.push = true; st.pushUrl = 'https://x.example'; await disablePush(); return un;
+  }), 1);
+});
+async function pushInSw({ local, pending, fail }) {
+  const shown = [], store = new Map(), h = {};
+  const res = (o) => ({ json: async () => JSON.parse(JSON.stringify(o)), clone() { return this; } });
+  store.set('config', res({ url: 'https://x.example', id: 'id', silent: false }));
+  if (local) store.set('items', res(local));
+  const cache = { match: async (k) => store.get(k), put: async (k, v) => { store.set(k, v instanceof Response ? res(await v.clone().json()) : v); }, addAll: async () => {} };
+  const g = { self: { addEventListener: (n, f) => { h[n] = f; }, registration: { showNotification: async (t, o) => { shown.push(t); } }, clients: {}, location: { origin: 'https://a.example' } }, caches: { open: async () => cache, match: async (k) => store.get(k) },
+    fetch: async () => { if (fail) throw new Error('offline'); return res({ items: pending || [] }); }, Response, Request, URL, Date, Promise, Set, encodeURIComponent, setTimeout, clearTimeout };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), g);
+  const fire = async () => { let w; h.push({ waitUntil: (x) => { w = x; } }); await w; };
+  await fire(); return { shown, fire };
+}
+test('Push zeigt den richtigen Text auch ohne Netz', async () => {
+  const { shown } = await pushInSw({ local: [{ t: Date.now() - 5000, title: 'Gesichtsgel', body: '', tag: 'g-1' }, { t: Date.now() + 9e6, title: 'Später', body: '', tag: 's-1' }], fail: true });
+  assert.deepEqual(shown, ['Gesichtsgel']);
+});
+test('Push zeigt dieselbe Erinnerung nicht zweimal; Test-Push zeigt nur den Test', async () => {
+  const now = Date.now(), it = { t: now - 5000, title: 'Gesichtsgel', body: '', tag: 'g-1' };
+  const { shown, fire } = await pushInSw({ local: [it], pending: [it, { t: now, title: 'Test', body: '', tag: 'test' }] });
+  await fire(); assert.deepEqual(shown, ['Gesichtsgel', 'Test']);
+});
+async function worker(items, status) {
+  const src = fs.readFileSync(path.join(ROOT, 'push-worker/worker.js'), 'utf8').replace('export default', 'globalThis.W =');
+  const kv = new Map(); const sent = []; const now = Date.now();
+  const g = { crypto: globalThis.crypto, TextEncoder, URL, Response, btoa, Date, JSON, console, fetch: async (u) => { sent.push(u); if (u.includes('wirft')) throw new Error('netz'); return new Response('', { status: status() }); } };
+  g.globalThis = g; vm.runInNewContext(src, g);
+  const env = { KV: { get: async (k, t) => { const v = kv.get(k); return v == null ? null : t === 'json' ? JSON.parse(v) : v; }, put: async (k, v) => { kv.set(k, v); }, delete: async (k) => { kv.delete(k); } } };
+  for (const [id, ep] of items) kv.set('dev:' + id, JSON.stringify({ sub: { endpoint: ep }, items: [{ t: now - 1000, title: 'A', body: '', tag: 'a' }], outbox: [] }));
+  kv.set('devices', JSON.stringify(items.map((x) => x[0])));
+  return { run: () => g.W.scheduled({}, env), sent, kv };
+}
+test('Push-Dienst: ein defektes Gerät blockiert die anderen nicht', async () => {
+  const w = await worker([['eins', 'https://wirft.example/1'], ['zwei', 'https://gut.example/2']], () => 201);
+  await w.run().catch(() => {}); assert.ok(w.sent.includes('https://gut.example/2'));
+});
+test('Push-Dienst: bei Störung wird eine Minute später erneut gesendet, aber nur einmal zugestellt', async () => {
+  let s = 503; const w = await worker([['eins', 'https://gut.example/1']], () => s);
+  await w.run(); s = 201; await w.run(); await w.run();
+  assert.equal(w.sent.length, 2); assert.equal(JSON.parse(w.kv.get('dev:eins')).outbox.length, 1);
+});
+
+(async () => {
+  await new Promise((r) => server.listen(0, r));
+  const url = `http://localhost:${server.address().port}/`;
+  const br = await chromium.launch(); let fail = 0, n = 0;
+  const runOne = async (t) => {
+    n++;
+    const ctx = await br.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true, locale: 'de-DE', timezoneId: 'Europe/Berlin', serviceWorkers: t.opt.sw ? 'allow' : 'block' });
+    const p = await ctx.newPage(); p.setDefaultTimeout(8000); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+    try {
+      if (!t.opt.sw) await p.clock.setFixedTime(NOW);
+      await p.goto(url); await t.fn(p, ctx); assert.deepEqual(errs, []); console.log('ok    ' + t.name);
+    } catch (e) { fail++; console.log('FEHLER ' + t.name + '\n       ' + String(e.message).split('\n').slice(0, 12).join(' ').slice(0, 260)); }
+    await ctx.close();
+  };
+  const list = tests.filter((t) => !only || t.name.includes(only));
+  // Normale Tests laufen zu dritt; Offline-Tests nacheinander, weil sie den Server umschalten
+  const queue = list.filter((t) => !t.opt.sw);
+  await Promise.all([1, 2, 3].map(async () => { while (queue.length) await runOne(queue.shift()); }));
+  for (const t of list.filter((t) => t.opt.sw)) { Object.assign(mode, { status: 200, hang: false, drop: false }); await runOne(t); }
+  await br.close(); server.closeAllConnections(); server.close();
+  console.log(`\n${n - fail} von ${n} bestanden`); process.exit(fail ? 1 : 0);
+})();

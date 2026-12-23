@@ -239,3 +239,4 @@ html[data-theme="dark"] { --panel: #161A1D; }
 .badge.warn { background: #FCE9DC; color: var(--danger); }
 .clog { margin: 0; padding: 4px 0 4px 18px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .clog li::marker { color: var(--accent); }
+.title .nm, .rcard .main, .stx .nm, .ctx .nm, .doneRow .nm, .offrow span, .sub { min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
