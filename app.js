@@ -215,6 +215,20 @@ function cardHtml(t, n) {
 ${subs ? `<div class="subs">${subs}</div>` : ''}${detail}</div></div>`;
 }
 
+// Gestern liegen gebliebene Aufgaben. Was heute ohnehin wieder ansteht (z. B. täglich), wird nicht doppelt gezeigt.
+function missedTasks() {
+  if (!Object.keys(st.done).length) return []; // frisch installiert: es gibt noch kein Gestern
+  return tasksFor(today - 1).filter((t) => !t.isDone && !occurs(t.r, today));
+}
+function missedHtml() {
+  const ts = missedTasks(), y = today - 1;
+  return ts.length ? '<div class="sec">Offen von gestern</div><div class="missed">' + ts.map((t) => `<div class="cprev">
+<button class="circle sm" data-a="missDone" data-id="${t.r.id}" aria-label="${esc(t.r.name)} für gestern abhaken"><span></span></button>
+<div class="ctx"><span class="nm">${esc(t.r.name)}${maskHtml(t)}</span><span class="tm">Gestern${t.r.time ? ', ' + esc(t.r.time) + ' Uhr' : ''}</span></div>
+<button class="link" data-a="missMove" data-id="${t.r.id}">Auf heute</button>
+<button class="x" data-a="skipOne" data-id="${t.r.id}" data-n="${y}" aria-label="${esc(t.r.name)} verwerfen">${I.x}</button></div>`).join('') + '</div>' : '';
+}
+
 function renderToday() {
   const n = ui.sel;
   const all = tasksFor(n);
@@ -245,7 +259,7 @@ function renderToday() {
 <button class="arrow" data-a="nextWeek" aria-label="Nächste Woche">${I.right(18)}</button></div>
 <div class="strip" id="strip">${strip}</div>
 <div class="progress"><div class="bar"><div style="width:${pct}%"></div></div><span>${all.length ? done.length + '/' + all.length : '–'}</span></div>
-<main class="content" id="content">${all.length ? '' : '<div class="empty">Nichts geplant. Freier Tag.</div>'}${sections}${doneHtml}</main>
+<main class="content" id="content">${all.length ? '' : '<div class="empty">Nichts geplant. Freier Tag.</div>'}${rel === 0 ? missedHtml() : ''}${sections}${doneHtml}</main>
 ${drawer}${navHtml()}`;
 }
 
@@ -288,7 +302,7 @@ ${pau.length ? '<div class="sec">Pausiert</div>' + pau.map(item).join('') : ''}
 </main>${navHtml()}`;
 }
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 const SVG = (p, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const MI = {
   design: SVG('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.3-1.7-.4-1.2.4-2.3 1.7-2.3H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15.5" cy="7.5" r="1"/>'),
@@ -358,6 +372,7 @@ ${helpRow('👆', 'Name einer Aufgabe antippen', 'Zeigt Rhythmus, Erinnerung und
 ${helpRow('📅', 'Tag in der Wochenleiste antippen', 'Zeigt direkt diesen Tag, Pfeile wechseln die Woche')}
 ${helpRow('↩', '„Heute“ unten antippen', 'Springt von überall zurück zum heutigen Tag')}</section>
 <div class="sec">Ausnahmen</div><section class="panel pad">
+${helpRow('⏳', 'Offen von gestern', 'Kreis = gestern erledigt, „Auf heute“ = heute nachholen, ✕ = verwerfen')}
 ${helpRow('✕', 'Einzelnen Termin auslassen', 'Name antippen, dann „Diesen Termin auslassen“. Er fällt einmalig aus, die Serie bleibt.')}
 ${helpRow('♻', 'Wiederherstellen', 'In „Routine bearbeiten“ unter „Ausgelassene Termine“')}</section>`;
   } else if (ui.sub === 'about') {
@@ -367,7 +382,7 @@ ${helpRow('♻', 'Wiederherstellen', 'In „Routine bearbeiten“ unter „Ausge
       : u === 'off' ? '<span class="badge">Offline, kein Check möglich</span>' : '<span class="badge">Suche nach Updates …</span>';
     body = `<section class="panel pad about"><img src="icons/icon-192.png" alt="" width="64" height="64"><b class="aname">RoutinenPlaner</b><small class="mut">Version v${APP_VERSION}</small>${badge}</section>
 <div class="sec">Datenschutz</div><section class="panel pad"><div class="hrow"><span class="hic">🔒</span><span><b>Lokal & Offline-First</b><small>Routinen und Fortschritt bleiben nur auf diesem Handy. Für Erinnerungen gehen nur Name und Uhrzeit der nächsten Termine an deinen eigenen Push-Dienst.</small></span></div></section>
-<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>Zurück-Taste des Handys funktioniert in der App</li><li>Verschieben: keine verlorenen Aufgaben, Haarmaske wandert mit</li><li>Zuverlässigere Erinnerungen, auch bei schlechtem Netz</li><li>Schneller Start bei langsamer Verbindung</li><li>Backup und Daten besser abgesichert</li></ul></section>`;
+<div class="sec">Neu in v${APP_VERSION}</div><section class="panel pad"><ul class="clog"><li>„Offen von gestern“: verpasste Aufgaben abhaken, nachholen oder verwerfen</li><li>Zurück-Taste des Handys funktioniert in der App</li><li>Verschieben: keine verlorenen Aufgaben, Haarmaske wandert mit</li><li>Zuverlässigere Erinnerungen, auch bei schlechtem Netz</li><li>Schneller Start bei langsamer Verbindung</li><li>Backup und Daten besser abgesichert</li></ul></section>`;
     if (!ui.upd) checkUpdate();
   }
   app.innerHTML = `<header class="head"><div><button class="backlink" data-a="backSub">${MI.back}Mehr</button><h1>${sub[1]}</h1></div></header>
@@ -529,13 +544,15 @@ function postpone(r, n, restart) {
   }
   save();
   render(true);
-  toast(restart ? 'Verschoben, Rhythmus startet morgen neu' : 'Auf morgen verschoben', true);
+  const to = n + 1 === today ? 'heute' : n === today ? 'morgen' : fmtShort(n + 1);
+  toast(restart ? 'Verschoben, neuer Rhythmus ab ' + to : 'Auf ' + to + ' verschoben', true);
   undoSnap = snapBefore;
 }
 function askPostpone(r, n) {
+  const to = n + 1 === today ? 'heute' : n === today ? 'morgen' : fmtShort(n + 1);
   if (r.rep === 'days' && r.n > 1) {
-    sheet(`<h2>${esc(r.name)} auf morgen verschieben</h2><p>Soll der ${r.n}-Tage-Rhythmus ab morgen neu starten?</p>
-<button class="btn primary" data-a="pp" data-id="${r.id}" data-n="${n}" data-v="1">Ja, Rhythmus ab morgen</button>
+    sheet(`<h2>${esc(r.name)} auf ${to} verschieben</h2><p>Soll der ${r.n}-Tage-Rhythmus ab ${to} neu starten?</p>
+<button class="btn primary" data-a="pp" data-id="${r.id}" data-n="${n}" data-v="1">Ja, Rhythmus ab ${to}</button>
 <button class="btn" data-a="pp" data-id="${r.id}" data-n="${n}" data-v="0">Nein, nur diesmal verschieben</button>
 <button class="btn" data-a="closeSheet" style="border:0">Abbrechen</button>`);
   } else postpone(r, n, false);
@@ -662,6 +679,13 @@ const actions = {
     if (st.push) writePushConfig().catch(() => {});
     toast('Backup geladen');
   },
+  missDone: (el) => {
+    const r = findR(el.dataset.id), snap = JSON.stringify(st);
+    setDone(r, today - 1, true); render(true);
+    toast(r.name + ' für gestern abgehakt', true); undoSnap = snap;
+    return 'done';
+  },
+  missMove: (el) => { askPostpone(findR(el.dataset.id), today - 1); return 'done'; },
   skipOne: (el) => {
     const r = findR(el.dataset.id), n = el.dataset.n ? +el.dataset.n : ui.sel;
     const snap = JSON.stringify(st);

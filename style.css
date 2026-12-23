@@ -240,3 +240,5 @@ html[data-theme="dark"] { --panel: #161A1D; }
 .clog { margin: 0; padding: 4px 0 4px 18px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .clog li::marker { color: var(--accent); }
 .title .nm, .rcard .main, .stx .nm, .ctx .nm, .doneRow .nm, .offrow span, .sub { min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
+.missed { background: var(--card); border-radius: 16px; padding: 0 2px 0 4px; }
+.missed .cprev:first-child { border-top: 0; }
